@@ -39,6 +39,7 @@
 
 #include "cybsp.h"
 #include "cy_utils.h"
+#include "hx8357.h"
 
 int main(void)
 {
@@ -50,6 +51,19 @@ int main(void)
     {
         CY_ASSERT(0);
     }
+
+    display_init();
+
+    /* Milestone 5 check: red, green and blue full-screen fills, then a white
+     * 100x50 box that should sit 20 pixels in and 30 pixels down from the
+     * top-left corner. Each full-screen fill takes a few seconds at 1 MHz. */
+    display_fill_screen(DISPLAY_COLOR_RED);
+    XMC_Delay(500);
+    display_fill_screen(DISPLAY_COLOR_GREEN);
+    XMC_Delay(500);
+    display_fill_screen(DISPLAY_COLOR_BLUE);
+    XMC_Delay(500);
+    display_fill_rectangle(20, 30, 100, 50, DISPLAY_COLOR_WHITE);
 
     for (;;)
     {
