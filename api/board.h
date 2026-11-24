@@ -55,9 +55,18 @@ extern "C" {
 #define BUTTON_2_PIN            P0_13
 #define BUTTON_3_PIN            P0_12
 
+// microSD socket X401 on the Relax Kit (board user manual, table 9). Fixed by
+// the board; driven by the SDMMC peripheral. There is no card-detect pin.
+#define SD_CLK_PIN              P3_6
+#define SD_CMD_PIN              P3_5
+#define SD_DAT0_PIN             P4_0
+#define SD_DAT1_PIN             P1_6
+#define SD_DAT2_PIN             P1_7
+#define SD_DAT3_PIN             P4_1
+
 // On the Relax Kit itself.
-#define TEST_MODE_BUTTON_PIN    P15_13  // BUTTON1
-#define NEXT_EFFECT_BUTTON_PIN  P15_12  // BUTTON2
+#define ONBOARD_BUTTON_1_PIN    P15_13  // BUTTON1
+#define ONBOARD_BUTTON_2_PIN    P15_12  // BUTTON2
 #define TEST_MODE_LED_PIN       P5_9    // LED1
 #define SIGNAL_LED_PIN          P5_8    // LED2: input health / signal present
 
@@ -78,9 +87,13 @@ static inline uint32_t read_pin(pin_t pin)
 
 
 // === Digital inputs (api/digital_inputs) ===
-// Read from the main loop, not from an interrupt, so printf is safe there.
+// poll_inputs() runs every 1 ms from a low-priority interrupt (PendSV, set off by
+// the audio engine), so no click or press is missed while the main loop waits
+// for the SD card. It must never call printf; print from the main loop instead.
+// The interrupt itself, PendSV_Handler, is in main_helpers.c.
 
-void poll_inputs(void);  // call every 1 ms; add any new input to it
+void poll_inputs(void);             // add any new input to it
+void print_encoder_presses(void);   // call from the main loop
 
 // Each encoder is a knob that reads 0.0 (fully down) to 1.0 (fully up), like a
 // pot. The effects take their knobs in that same 0..1 form, so nothing in
@@ -93,9 +106,19 @@ float encoder_get_knob(int index);             // 0.0 .. 1.0
 void encoder_set_knob(int index, float knob);  // move a knob, e.g. to an effect's saved setting
 uint8_t encoder_is_pressed(int index);         // 1 while the knob is pushed in
 
-#define NUM_BUTTONS 4     // must match buttons[] in buttons.c
+// What each button does is decided in one place: the "buttons" part of
+// main_helpers.c. A footswitch is one more line in buttons[] and one more here.
+enum {                    // must match buttons[] in buttons.c
+    BUTTON_0, BUTTON_1, BUTTON_2, BUTTON_3,    // external, P0.15 .. P0.12
+    BUTTON_ONBOARD_1,                          // BUTTON1 on the kit, P15.13
+    BUTTON_ONBOARD_2,                          // BUTTON2 on the kit, P15.12
+    NUM_BUTTONS
+};
 void poll_buttons(void);
-uint8_t button_is_pressed(int index);          // 1 while the button is held down
+uint8_t button_is_pressed(int index);    // 1 while the button is held down (debounced)
+bool button_was_pressed(int index);      // true once per press. A press is kept until it is asked for
+#define BUTTON_HOLD_MS 1000
+bool button_was_held(int index);         // true once per hold of BUTTON_HOLD_MS (after the press)
 
 
 // === Audio engine (api/audio) ===
@@ -105,13 +128,15 @@ uint8_t button_is_pressed(int index);          // 1 while the button is held dow
 //   I2S:     the I2S receive interrupt (USIC2_0_IRQn), once per frame.
 //            The converters' clocks set the rate. SysTick is free.
 //   on-chip: SysTick.
+// Every 1 ms it also sets off PendSV, the lowest-priority interrupt, which runs
+// poll_inputs(). After the effect, the sample goes through looper_process().
 //
 // Samples are signed and centered on 0, in the range
 // -AUDIO_FULL_SCALE .. AUDIO_FULL_SCALE - 1, on both paths.
 #if AUDIO_USE_I2S
 // 144 MHz / 3072: fixed by the I2S clock plan (exact 48 kHz isn't reachable).
 #define AUDIO_SAMPLE_RATE_HZ 46875U
-#define AUDIO_FULL_SCALE     32768   // 16-bit samples
+#define AUDIO_FULL_SCALE     8388608 // 24-bit samples
 #else
 // 96 kHz keeps the DAC's stair-step artifacts far above what we can hear.
 // 48000U halves the processor load.
@@ -149,14 +174,92 @@ void poll_pedal(void);         // call every 1 ms: sends knob changes to the eff
 void pedal_next_effect(void);  // bypass -> boost -> overdrive -> bypass ...
 
 
+// === SD card (api/sd_card) ===
+// The card in X401 as numbered 512-byte sectors. Every call waits for the card
+// (a few ms, sometimes 100+), so call them only from the main loop, never from
+// an interrupt. Files are FatFs's job (lib/fatfs), which uses these through
+// api/sd_card/diskio.c; writing sectors directly would damage the files on it.
+#define SD_CARD_SECTOR_BYTES 512U
+
+bool init_sd_card(void);               // false = no card, or it didn't answer. Can be called again
+bool sd_card_is_ready(void);           // false before init, and after a read or write has failed
+bool sd_card_is_write_protected(void); // the card refuses writes; reading still works
+uint32_t sd_card_sector_count(void);   // 0 when not ready
+bool sd_card_read(uint32_t sector, void *data, uint32_t count);
+bool sd_card_write(uint32_t sector, const void *data, uint32_t count);
+bool sd_card_sync(void);               // waits until everything written is stored
+
+
+// === Looper (api/looper) ===
+// Records what comes out of the effect to looper/loop.wav on the SD card and
+// plays it back in a loop, mixed with the live sound. The live sound always
+// passes through, whatever the looper or the card is doing.
+//
+// The looper never reads a button or a knob: something else calls these
+// actions. For now that is the "buttons" part of main_helpers.c.
+// Call everything here from the main loop only, except where it says otherwise.
+
+#define LOOPER_DIR           "looper"
+#define LOOPER_FILE          "looper/loop.wav"
+#define LOOPER_OLD_FILE      "looper/old.wav"   // a loop.wav the looper didn't make
+#define LOOPER_MAX_SECONDS   32U
+#define LOOPER_MIN_SECONDS   1U
+
+typedef enum {
+    LOOPER_NO_CARD,       // no usable card. Record and play try it again
+    LOOPER_EMPTY,         // card ready, nothing recorded
+    LOOPER_STOPPED,       // has a loop
+    LOOPER_RECORDING,
+    LOOPER_LOADING,       // about to play: reading the start of the loop from the card
+    LOOPER_PLAYING,
+    LOOPER_OVERDUBBING,   // playing, and adding the live sound to the loop
+    LOOPER_STOPPING,      // the last few ms: fading out and rewinding
+} looper_state_t;
+
+void init_looper(void);      // call once, after init_audio(). Opens the card; keeps the loop on it
+void poll_looper(void);      // call every 1 ms: all of the looper's card work happens here
+looper_state_t looper_get_state(void);
+int32_t looper_process(int32_t sample);   // audio interrupt only: live sample in, mix out
+
+// Recording. Each starts a new loop, replacing the old one, and stops by itself
+// at the end. False = not now (already recording) or no card.
+// looper_record() goes on until it is ended, or for LOOPER_MAX_SECONDS.
+bool looper_record(void);
+void looper_toggle_record(void);             // start / end; always a new loop
+// The one-button looper: the first recording makes the loop, and after that it
+// starts and ends layers on top of it. Use looper_clear() to start over.
+void looper_record_or_layer(void);
+bool looper_record_seconds(float seconds);   // a fixed length
+// End the recording now, but never before LOOPER_MIN_SECONDS. These two may
+// also be called from the input interrupt (PendSV), so the end isn't late when
+// the main loop is waiting for the card.
+void looper_finish_recording(void);
+void looper_finish_and_play(void);           // ... and play it without a gap
+
+// Playing
+bool looper_play(void);          // while recording: play without a gap as soon as it ends
+void looper_stop(void);          // while recording: ends it
+void looper_toggle_play(void);   // while recording: ends it and plays
+// Layers: adds the live sound to the loop, pass after pass, until it is called
+// again. When the loop is stopped, plays it from the start and adds to it. May
+// also be called from the input interrupt while the loop is playing.
+void looper_toggle_overdub(void);
+void looper_clear(void);         // stop and forget the loop
+void looper_set_level(float level);          // loop volume, 0..1
+
+float looper_get_length_seconds(void);       // 0 when there is no loop
+float looper_get_position(void);             // 0..1 through the recording or the loop
+
+
 // === I2S (api/i2s) ===
 // Used by the audio engine when AUDIO_USE_I2S is 1. Mono for now: the engine
 // averages left and right in, and writes the same sample to both out.
 
 void init_i2s(void);            // starts the clocks and the receive interrupt
 // True when it has read a whole frame (left + right) from the receive FIFO.
-bool i2s_read_frame(int16_t *left, int16_t *right);
-void i2s_write_frame(int16_t left, int16_t right);
+// Samples are 24-bit, sign-extended to 32.
+bool i2s_read_frame(int32_t *left, int32_t *right);
+void i2s_write_frame(int32_t left, int32_t right);
 
 
 // === ADC (api/adc) ===

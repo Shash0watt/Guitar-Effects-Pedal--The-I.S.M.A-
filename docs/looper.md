@@ -1,0 +1,92 @@
+# Looper and SD card
+
+_Last updated: 2026-11-23. If the code has changed since then, check this page
+against it before trusting the details._
+
+Records what comes out of the effect to a microSD card and plays it back in a
+loop under the live sound.
+
+## Using it
+
+Format the card as FAT32 (32 GB or smaller) and put it in X401 before power-on.
+
+| Control | Does |
+|---|---|
+| BUTTON2 (P15.12), no loop yet | Starts recording one; press again to end it. 1 s at least; it ends by itself at 32 s |
+| BUTTON2 (P15.12), with a loop | Adds a layer; press again to end it. If the loop is stopped, this also starts it |
+| BUTTON1 (P15.13) | Plays or stops the loop. Pressed during a recording, it ends the recording and plays it without a gap |
+| BUTTON1 (P15.13), held for 1 s | Erases the loop |
+| P0.13 button | Starts or ends a layer |
+
+LED1 is solid while recording the loop or a layer, and flashes at the start of
+every pass while playing. The debug UART prints every change.
+
+A layer is added to the loop itself, on the card, and is heard from the next
+pass on. It can go on for as many passes as you like. Layers can't be taken out
+again, and the sum is limited to full scale: many loud layers will distort.
+
+The recording is `looper/loop.wav` on the card: 24-bit mono at the pedal's
+sample rate. It survives power-off, and any computer can play it. A `loop.wav`
+the pedal didn't make is renamed to `old.wav`, replacing any earlier `old.wav`.
+
+## How the audio moves
+
+```mermaid
+flowchart LR
+    subgraph interrupt["Audio interrupt: every sample, never waits"]
+        effect["Effect output"] --> mix["Mix"] --> dac["DAC"]
+    end
+    effect --> record["Record ring<br/>64 chunks, 0.70 s"]
+    play["Play ring<br/>48 chunks, 0.52 s"] --> mix
+    subgraph main_loop["Main loop: poll_looper(), may wait for the card"]
+        record --> write["Write 16 chunks at once"]
+        read["Read a chunk"] --> play
+    end
+    write --> card["looper/loop.wav"]
+    card --> read
+
+    classDef hardware fill:#F1EFE8,stroke:#5F5E5A,color:#444441
+    classDef firmware fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+    class dac,card hardware
+    class effect,mix,record,play,write,read firmware
+```
+
+A chunk is 512 samples: 1536 bytes, exactly 3 sectors, 11 ms. A card sometimes
+goes quiet for 100 ms or more; the rings cover up to half a second of that.
+Chunks are written 16 at a time because the card's current pulses while it
+stores data can be heard: `WRITE_BATCH` in `api/looper/looper.c`.
+While the main loop waits, a low-priority interrupt (PendSV, every 1 ms) keeps
+polling the knobs and buttons.
+
+## Functions to call
+
+All in `api/board.h`. Call them from the main loop. The "buttons" part of
+`main_helpers.c` is the only place that connects them to buttons, so moving the
+trigger to a footswitch changes only that part and the button table. Ending a
+recording is handled in the 1 ms input interrupt, because the main loop may be
+waiting for the card and the loop would come out too long.
+
+| To | Call |
+|---|---|
+| Record until told to stop | `looper_toggle_record()`, or `looper_record()` and `looper_finish_recording()` |
+| Record x seconds | `looper_record_seconds(x)` |
+| End a recording and play it at once | `looper_finish_and_play()` |
+| Play, stop, erase | `looper_play()`, `looper_stop()`, `looper_clear()` |
+| Start or end a layer | `looper_toggle_overdub()` |
+| Do all of recording with one button or footswitch | `looper_record_or_layer()` |
+
+## If it doesn't work
+
+| Symptom | Look at |
+|---|---|
+| "no SD card found" | Is the card seated? `dbg_sd_init_step` is the step that failed: 1 controller, 2 no answer from a card, 3 identifying it, 4 switching to 4 lines. Also `dbg_sd_last_error` |
+| "the SD card is write protected" | The card itself refuses writes (worn out, or locked); use another one. A computer shows it as read-only too |
+| "the SD card is not FAT32 or FAT16" | exFAT (most cards over 32 GB) isn't supported |
+| "could not ..." | `dbg_loop_file_result` (a FatFs `FRESULT`), `dbg_sd_write_status`, `dbg_sd_last_error` |
+| "the SD card is too slow" | `dbg_sd_worst_write_us`: over 500000 means a stall longer than the record ring |
+| Gaps in playback | `dbg_looper_underruns` counts missing samples, `dbg_sd_worst_read_us` the slowest read |
+| Overdub missing in places | `dbg_looper_overruns` |
+
+Pins, from the board manual's table 9: CLK P3.6, CMD P3.5, DAT0 P4.0, DAT1 P1.6,
+DAT2 P1.7, DAT3 P4.1. The BSP's `CYBSP_MMC_DAT0` and `CYBSP_MMC_DAT3` names are
+swapped; don't use them.

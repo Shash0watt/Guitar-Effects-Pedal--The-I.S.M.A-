@@ -1,0 +1,24 @@
+// The loop's WAV file on the SD card. Private to api/looper: the rest of the
+// firmware uses the looper functions in board.h.
+#ifndef LOOP_FILE_H
+#define LOOP_FILE_H
+
+#include "../board.h"
+
+// The loop moves to and from the card in chunks: 512 samples of 3 bytes =
+// 1536 bytes = exactly 3 sectors, about 11 ms of audio.
+#define LOOP_CHUNK_SAMPLES  512U
+#define LOOP_SAMPLE_BYTES   3U
+#define LOOP_CHUNK_BYTES    (LOOP_CHUNK_SAMPLES * LOOP_SAMPLE_BYTES)
+#define LOOP_MAX_SAMPLES    (LOOPER_MAX_SECONDS * AUDIO_SAMPLE_RATE_HZ)
+#define LOOP_MAX_CHUNKS     ((LOOP_MAX_SAMPLES + LOOP_CHUNK_SAMPLES - 1U) / LOOP_CHUNK_SAMPLES)
+
+// All of these wait for the card. Main loop only. False = the card failed.
+// A loop of 0 samples means there is no loop.
+bool loop_file_open(uint32_t *samples);    // mount the card, open or create the file, read its length
+const char *loop_file_problem(void);       // why the last loop_file_open() failed, to print
+bool loop_file_write_length(uint32_t samples);
+bool loop_file_read_chunk(uint32_t chunk, void *data);
+bool loop_file_write_chunks(uint32_t first_chunk, const void *data, uint32_t count);   // one card command
+
+#endif /* LOOP_FILE_H */

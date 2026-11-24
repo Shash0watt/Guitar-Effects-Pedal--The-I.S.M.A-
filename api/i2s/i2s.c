@@ -11,9 +11,8 @@
 // wired to P4.2..P4.7, which this doesn't touch. Nothing in the pedal uses it.
 //
 // Each channel is a 32-bit slot, moved as two 16-bit USIC words: the high
-// word (the top 16 bits of the converters' 24-bit sample) and the low word.
-// So a stereo frame is 4 words each way. We send 0 as the low word and ignore
-// the low word we receive, which gives 16-bit audio.
+// word (the top 16 bits of the converters' 24-bit sample) and the low word
+// (the bottom 8 bits, then 8 zeros). So a stereo frame is 4 words each way.
 // (Moving just 16 bits per slot left the right channel silent on the PCM5102.)
 //
 // FIFOs: transmit = 16 words of the USIC buffer, receive = the next 16.
@@ -120,15 +119,18 @@ void init_i2s(void)
     XMC_I2S_CH_Start(I2S_CHANNEL);       // clocks start; frames begin flowing
 }
 
-// Reads received words until it has a whole frame. Only high words (SOF set)
-// are kept; low words are skipped. Words arrive in LRCK order, left then
-// right. Both converters run off the same LRCK, so a frame read here lines up
-// with the frame written below. Returns false when the FIFO runs out first;
-// the half-read frame is finished on the next call.
-bool i2s_read_frame(int16_t *left, int16_t *right)
+// Reads received words until it has a whole frame. A high word (SOF set) starts
+// a sample and the low word after it completes it; a low word with no high word
+// before it is dropped. Samples arrive in LRCK order, left then right. Both
+// converters run off the same LRCK, so a frame read here lines up with the
+// frame written below. Returns false when the FIFO runs out first; the
+// half-read frame is finished on the next call.
+bool i2s_read_frame(int32_t *left, int32_t *right)
 {
-    static int16_t high_words[2];
-    static uint32_t high_word_count;
+    static int32_t samples[2];
+    static uint32_t sample_count;
+    static uint32_t high_word;
+    static bool has_high_word;
     static uint32_t raw_index;
 
     while (XMC_USIC_CH_RXFIFO_GetLevel(I2S_CHANNEL) > 0U)
@@ -136,28 +138,40 @@ bool i2s_read_frame(int16_t *left, int16_t *right)
         uint32_t word = I2S_CHANNEL->OUTR;              // reading OUTR pops the FIFO
         i2s_rx_raw[raw_index] = word;
         raw_index = (raw_index + 1U) % WORDS_PER_FRAME;
-        if ((word & OUTR_SOF) == 0U) { continue; }      // a low word
-
-        high_words[high_word_count++] = (int16_t)(word & 0xFFFFU);
-        if (high_word_count == 2U)
+        if (word & OUTR_SOF)
         {
-            high_word_count = 0;
-            *left  = high_words[0];
-            *right = high_words[1];
+            high_word = word & 0xFFFFU;
+            has_high_word = true;
+            continue;
+        }
+        if (!has_high_word) { continue; }
+
+        // The sample is the top 24 bits of the slot; the shift sign-extends it.
+        has_high_word = false;
+        samples[sample_count++] = (int32_t)((high_word << 16) | (word & 0xFFFFU)) >> 8;
+        if (sample_count == 2U)
+        {
+            sample_count = 0;
+            *left  = samples[0];
+            *right = samples[1];
             return true;
         }
     }
     return false;
 }
 
+static void write_slot(int32_t sample, XMC_I2S_CH_CHANNEL_t channel)
+{
+    uint32_t slot = (uint32_t)sample << 8;
+    XMC_I2S_CH_Transmit(I2S_CHANNEL, (uint16_t)(slot >> 16), channel);
+    XMC_I2S_CH_Transmit(I2S_CHANNEL, (uint16_t)slot,         channel);
+}
+
 // Each transmit word is tagged with the channel it belongs to: writing to
 // IN[0] means left (LRCK low), IN[16] means right (LRCK high). The USIC holds
-// a word until its channel's half of the frame comes around. The low word of
-// each slot is 0.
-void i2s_write_frame(int16_t left, int16_t right)
+// a word until its channel's half of the frame comes around.
+void i2s_write_frame(int32_t left, int32_t right)
 {
-    XMC_I2S_CH_Transmit(I2S_CHANNEL, (uint16_t)left,  XMC_I2S_CH_CHANNEL_1_LEFT);
-    XMC_I2S_CH_Transmit(I2S_CHANNEL, 0U,              XMC_I2S_CH_CHANNEL_1_LEFT);
-    XMC_I2S_CH_Transmit(I2S_CHANNEL, (uint16_t)right, XMC_I2S_CH_CHANNEL_2_RIGHT);
-    XMC_I2S_CH_Transmit(I2S_CHANNEL, 0U,              XMC_I2S_CH_CHANNEL_2_RIGHT);
+    write_slot(left,  XMC_I2S_CH_CHANNEL_1_LEFT);
+    write_slot(right, XMC_I2S_CH_CHANNEL_2_RIGHT);
 }

@@ -2,6 +2,7 @@
 //   AUDIO_USE_I2S 1: the I2S receive interrupt. PCM1808 in, PCM5102 out.
 //   AUDIO_USE_I2S 0: SysTick at the sample rate. On-chip ADC in, DAC out.
 // Both call process_sample(), which works on samples centered on 0.
+// The looper (api/looper) taps in right after the effect.
 #include "../board.h"
 #include "cybsp.h"
 #include <math.h>
@@ -20,6 +21,8 @@
 #define SINE_TEST_AMPLITUDE 1000
 #endif
 
+#define SAMPLES_PER_INPUT_POLL (AUDIO_SAMPLE_RATE_HZ / 1000U)   // 1 ms
+
 #define DAC_MID_CODE 2048    // on-chip only: 12-bit unsigned codes, mid-scale = silence
 
 // Watch these in the debugger (Live Watch) during bring-up. Both are centered
@@ -28,20 +31,20 @@ volatile int32_t audio_in_last;
 volatile int32_t audio_out_last;
 
 static volatile uint32_t sample_count;
-static volatile int32_t input_sum;                          // for audio_in_mean()
+static volatile int64_t input_sum;                          // for audio_in_mean()
 static volatile uint32_t input_count;
 static volatile uint32_t output_peak;                       // for audio_out_peak()
 static volatile audio_effect_t current_effect;              // NULL = passthrough
 static volatile audio_test_mode_t test_mode = AUDIO_TEST_NONE;
 static uint32_t sine_phase_step;                            // table entries per sample, 16.16
-static int16_t sine_table[SINE_TABLE_LENGTH];               // one cycle, centered on 0
+static int32_t sine_table[SINE_TABLE_LENGTH];               // one cycle, centered on 0
 
 static void fill_sine_table(void)
 {
     for (uint32_t index = 0; index < SINE_TABLE_LENGTH; index++)
     {
         float angle = 6.2831853f * (float)index / (float)SINE_TABLE_LENGTH;
-        sine_table[index] = (int16_t)lrintf((float)SINE_TEST_AMPLITUDE * sinf(angle));
+        sine_table[index] = (int32_t)lrintf((float)SINE_TEST_AMPLITUDE * sinf(angle));
     }
 }
 
@@ -51,6 +54,9 @@ void init_audio(uint32_t sample_rate_hz)
     // Table entries to advance per sample for a 1 kHz tone (~1.02 at 46.875 kHz).
     sine_phase_step = (uint32_t)(((uint64_t)SINE_TABLE_LENGTH * SINE_TEST_FREQUENCY_HZ << 16)
                                  / sample_rate_hz);
+
+    // Runs poll_inputs(): below every other interrupt, above the main loop.
+    NVIC_SetPriority(PendSV_IRQn, (1UL << __NVIC_PRIO_BITS) - 1UL);
 
 #if AUDIO_USE_I2S
     init_i2s();                          // its interrupt is the sample clock
@@ -72,11 +78,11 @@ uint32_t audio_sample_count(void)                { return sample_count; }
 int32_t audio_in_mean(void)
 {
     __disable_irq();
-    int32_t sum = input_sum;
+    int64_t sum = input_sum;
     uint32_t count = input_count;
     input_sum = 0; input_count = 0;
     __enable_irq();
-    return count ? sum / (int32_t)count : 0;
+    return count ? (int32_t)(sum / (int64_t)count) : 0;
 }
 
 uint32_t audio_out_peak(void)
@@ -110,8 +116,8 @@ __STATIC_FORCEINLINE int32_t clip(int32_t sample)
 }
 
 // Peak = largest output distance from 0. Mean = input sum / input count.
-// input_sum can't overflow: the main loop reads it every 50 ms, which is at
-// most 4800 samples of at most 32768 each.
+// The sum needs 64 bits: 256 full-scale 24-bit samples already overflow 32,
+// and the main loop can be late when it is waiting for the SD card.
 __STATIC_FORCEINLINE void update_meters(int32_t input, int32_t output)
 {
     uint32_t magnitude = (uint32_t)((output < 0) ? -output : output);
@@ -123,7 +129,18 @@ __STATIC_FORCEINLINE void update_meters(int32_t input, int32_t output)
     sample_count++;
 }
 
+// Sets off PendSV (which calls poll_inputs) once per millisecond.
+__STATIC_FORCEINLINE void trigger_input_poll(void)
+{
+    static uint32_t samples_since_poll;
+    if (++samples_since_poll < SAMPLES_PER_INPUT_POLL) { return; }
+    samples_since_poll = 0;
+    SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;
+}
+
 // One sample: centered input in, centered output out (already clipped).
+// The looper hears everything, including the test tone, so it never loses its
+// place when the test mode changes; the silence test is still silent.
 __STATIC_FORCEINLINE int32_t process_sample(int32_t input)
 {
     int32_t output;
@@ -134,7 +151,12 @@ __STATIC_FORCEINLINE int32_t process_sample(int32_t input)
         audio_effect_t effect = current_effect;
         output = clip(effect ? effect(input) : input);
     }
+
+    output = clip(looper_process(output));
+    if (test_mode == AUDIO_TEST_MIDSCALE)      { output = 0; }
+
     update_meters(input, output);
+    trigger_input_poll();
     return output;
 }
 
@@ -146,10 +168,10 @@ __STATIC_FORCEINLINE int32_t process_sample(int32_t input)
 // plays a few frames later (the transmit FIFO was primed with silence).
 void USIC2_0_IRQHandler(void)   // USIC2 ch1 receive FIFO, see api/i2s/i2s.c
 {
-    int16_t left, right;
+    int32_t left, right;
     while (i2s_read_frame(&left, &right))
     {
-        int16_t output = (int16_t)process_sample(((int32_t)left + right) / 2);
+        int32_t output = process_sample((left + right) / 2);
         i2s_write_frame(output, output);
     }
 }

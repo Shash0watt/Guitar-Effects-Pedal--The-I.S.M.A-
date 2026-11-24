@@ -10,6 +10,7 @@
 typedef enum { MODE_PASSTHROUGH = 0, MODE_SINE, MODE_SILENCE, MODE_COUNT } bringup_mode_t;
 
 #define BOOT_BEEP_MS            1000U
+#define LOOP_FLASH_SECONDS      0.2f      // LED1 at the start of every pass of the loop
 #define STATUS_TICK_MS          50U       // LED / button / meter update period
 #define SIGNAL_THRESHOLD        (AUDIO_FULL_SCALE / 32)  // -30 dBFS (64 counts on the 12-bit DAC)
 // Input mean further than this from 0 means the bias is wrong. On the on-chip
@@ -28,8 +29,6 @@ static uint32_t boot_beep_ticks_left;       // status ticks until the boot beep 
 static uint32_t next_wake_sample = SAMPLES_PER_MILLISECOND;
 static uint32_t milliseconds_elapsed;
 static uint32_t status_ticks;               // counts 50 ms ticks; times the LED blinking
-static bool test_mode_button_was_down;
-static bool effect_button_was_down;
 static int32_t input_mean;                  // latest meter readings
 static uint32_t output_peak;
 
@@ -68,16 +67,6 @@ static void set_led(XMC_GPIO_PORT_t *port, uint8_t pin, bool on)
 {
     if (on) { XMC_GPIO_SetOutputHigh(port, pin); }
     else    { XMC_GPIO_SetOutputLow(port, pin); }
-}
-
-// True for one status tick only: the tick where the button goes from up to
-// down. Looking just once every 50 ms also debounces the button.
-static bool button_was_just_pressed(XMC_GPIO_PORT_t *port, uint8_t pin, bool *button_was_down)
-{
-    bool button_is_down = XMC_GPIO_GetInput(port, pin) == CYBSP_BTN_PRESSED;
-    bool just_pressed = button_is_down && !*button_was_down;
-    *button_was_down = button_is_down;
-    return just_pressed;
 }
 
 // Blink pattern: flips every `ticks_per_flip` status ticks (50 ms each),
@@ -124,6 +113,58 @@ void wait_for_next_millisecond(void)
     next_wake_sample += SAMPLES_PER_MILLISECOND;
 }
 
+static void next_test_mode(void)
+{
+    boot_beep_ticks_left = 0;                   // the button cancels the boot beep
+    set_mode((bringup_mode_t)((current_mode + 1) % MODE_COUNT));
+}
+
+// --- buttons ---
+// The only place that decides what a button does. A footswitch goes here too:
+// swap its name in for these.
+#define RECORD_BUTTON   BUTTON_ONBOARD_2
+#define PLAY_BUTTON     BUTTON_ONBOARD_1
+
+// The presses that have to happen on time: ending a recording, which sets the
+// length of the loop, and starting or ending a layer. They can't wait for the
+// main loop, which may be busy with the SD card. Everything else can.
+static void handle_urgent_buttons(void)
+{
+    switch (looper_get_state())
+    {
+        case LOOPER_RECORDING:
+            if (button_was_pressed(RECORD_BUTTON)) { looper_finish_recording(); }
+            if (button_was_pressed(PLAY_BUTTON))   { looper_finish_and_play(); }
+            break;
+        case LOOPER_PLAYING:
+        case LOOPER_OVERDUBBING:
+            if (button_was_pressed(RECORD_BUTTON)) { looper_toggle_overdub(); }
+            break;
+        default:
+            break;
+    }
+}
+
+// The lowest-priority interrupt. The audio engine sets it off every millisecond
+// (trigger_input_poll in audio.c). It can interrupt the main loop, which may be
+// waiting for the SD card, but nothing else. No printf in here.
+void PendSV_Handler(void)
+{
+    poll_inputs();
+    handle_urgent_buttons();
+}
+
+void handle_buttons(void)
+{
+    if (button_was_pressed(RECORD_BUTTON)) { looper_record_or_layer(); }
+    if (button_was_pressed(PLAY_BUTTON))   { looper_toggle_play(); }
+    if (button_was_held(PLAY_BUTTON))      { looper_clear(); }
+
+    if (button_was_pressed(BUTTON_0)) { pedal_next_effect(); }
+    if (button_was_pressed(BUTTON_1)) { next_test_mode(); }
+    if (button_was_pressed(BUTTON_2)) { looper_toggle_overdub(); }
+}
+
 bool status_tick_is_due(void)
 {
     milliseconds_elapsed++;
@@ -146,23 +187,6 @@ void end_boot_beep_when_done(void)
     }
 }
 
-void handle_test_mode_button(void)
-{
-    if (button_was_just_pressed(TEST_MODE_BUTTON_PIN, &test_mode_button_was_down))
-    {
-        boot_beep_ticks_left = 0;                   // the button cancels the boot beep
-        set_mode((bringup_mode_t)((current_mode + 1) % MODE_COUNT));
-    }
-}
-
-void handle_effect_button(void)
-{
-    if (button_was_just_pressed(NEXT_EFFECT_BUTTON_PIN, &effect_button_was_down))
-    {
-        pedal_next_effect();
-    }
-}
-
 // Reading a meter clears it, so each one is read once per tick and kept here
 // for the LEDs.
 void update_meters(void)
@@ -173,16 +197,37 @@ void update_meters(void)
     dbg_out_peak = output_peak;
 }
 
-void update_status_leds(void)
+static bool test_mode_led_is_on(void)
 {
-    bool test_mode_led_on;
     switch (current_mode)
     {
-        case MODE_PASSTHROUGH: test_mode_led_on = blink_is_on(10); break;    // 1 Hz
-        case MODE_SINE:        test_mode_led_on = blink_is_on(2);  break;    // 5 Hz
-        default:               test_mode_led_on = true;            break;    // silence: solid
+        case MODE_PASSTHROUGH: return blink_is_on(10);    // 1 Hz
+        case MODE_SINE:        return blink_is_on(2);     // 5 Hz
+        default:               return true;               // silence: solid
     }
-    set_led(TEST_MODE_LED_PIN, test_mode_led_on);
+}
+
+static bool loop_has_just_started(void)
+{
+    return looper_get_position() * looper_get_length_seconds() < LOOP_FLASH_SECONDS;
+}
+
+// LED1 belongs to the looper while it is doing something.
+static bool led1_is_on(void)
+{
+    switch (looper_get_state())
+    {
+        case LOOPER_RECORDING:
+        case LOOPER_OVERDUBBING:  return true;
+        case LOOPER_LOADING:      return blink_is_on(1);  // 10 Hz
+        case LOOPER_PLAYING:      return loop_has_just_started();
+        default:                  return test_mode_led_is_on();
+    }
+}
+
+void update_status_leds(void)
+{
+    set_led(TEST_MODE_LED_PIN, led1_is_on());
 
     bool signal_led_on = input_bias_is_out_of_range() ? blink_is_on(1)       // 10 Hz
                                                       : (output_peak > SIGNAL_THRESHOLD);

@@ -121,7 +121,8 @@ CXXFLAGS=
 ASFLAGS=
 
 # Additional / custom linker flags.
-LDFLAGS=-u_printf_float
+# 8 KB of stack (the default is 2 KB): FatFs, printf and nested interrupts.
+LDFLAGS=-u_printf_float -Wl,--defsym=stack_size=8192
 
 # Additional / custom libraries to link in to the application.
 LDLIBS=

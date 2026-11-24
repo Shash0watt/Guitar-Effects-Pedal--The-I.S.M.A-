@@ -4,7 +4,7 @@
 // Prints an encoder's knob value (as a percentage) when its button is pressed.
 // is_pressed stays 1 the whole time the button is held, so this only prints on
 // the 0 -> 1 change (otherwise it would print every 1 ms while held).
-static void print_encoder_presses(void)
+void print_encoder_presses(void)
 {
     static uint8_t was_pressed[NUM_ENCODERS];
     for (int encoder_index = 0; encoder_index < NUM_ENCODERS; encoder_index++) {
@@ -17,12 +17,10 @@ static void print_encoder_presses(void)
     }
 }
 
-// Polls every input. main() calls this once per millisecond from its loop.
-// It is not an interrupt (SysTick belongs to the audio engine), so printf is
-// safe in here.
+// Polls every input, once per millisecond. It runs in an interrupt
+// (PendSV_Handler in main_helpers.c), so no printf in here or in anything it calls.
 void poll_inputs(void)
 {
     poll_encoders();
     poll_buttons();
-    print_encoder_presses();
 }

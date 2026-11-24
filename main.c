@@ -40,20 +40,35 @@
 // Guitar pedal firmware. The audio engine (api/audio) runs in an interrupt:
 // audio in -> effect -> audio out. AUDIO_USE_I2S in api/board.h picks the
 // converters: PCM1808 in / PCM5102 out over I2S (1), or the on-chip ADC on
-// P14.0 and DAC on P14.8 (0). The loop below polls the
-// encoders and buttons every 1 ms, and every 50 ms checks the on-board buttons
-// and updates the meters and LEDs. Each step is a function in main_helpers.c.
+// P14.0 and DAC on P14.8 (0). An interrupt polls the encoders and buttons every
+// 1 ms. The loop below acts on them, moves the looper's audio to and from the
+// SD card, and every 50 ms updates the meters and LEDs. It may wait for the
+// card; nothing in it has a deadline. Each step is a function in main_helpers.c.
 //
 // Every boot plays a 1 kHz beep for 1 s, then switches to passthrough.
 //
-// BUTTON1 (P15.13) cycles the audio test mode. LED1 shows which one:
+// Buttons on the board:
+//   BUTTON2 (P15.12)   no loop yet: start recording one; press again to end it. It
+//                      ends by itself after 32 s. Saved to looper/loop.wav on
+//                      the SD card
+//                      with a loop: add a layer to it; press again to end the
+//                      layer. If the loop is stopped, this also starts it
+//   BUTTON1 (P15.13)   play the loop / stop it. While recording: end the
+//                      recording and play it without a gap
+//                      hold 1 s: erase the loop
+// Buttons on the header:
+//   P0.15   next effect (see api/pedal/pedal.c; the encoders are its knobs)
+//   P0.14   next audio test mode: passthrough, sine, silence
+//   P0.13   start / end a layer
+//
+// LED1 while the looper is busy:
+//   solid                recording the loop, or a layer
+//   short flash          playing: at the start of every pass
+// LED1 otherwise, the test mode:
 //   passthrough   slow blink (1 Hz)   in -> effect -> out: normal playing
 //   sine          fast blink (5 Hz)   1 kHz tone: tests the output circuit alone
 //   silence       solid on            output held at mid-scale: anything you
 //                                     still hear is analog noise or hum
-//
-// BUTTON2 (P15.12) steps to the next effect (see api/pedal/pedal.c). The
-// effect is heard in passthrough mode and the encoders are its knobs.
 //
 // LED2 shows the signal:
 //   fast blink (10 Hz)   input bias is wrong: the input averages far from 0
@@ -63,7 +78,8 @@
 //   off                  bias OK, silence
 //
 // Debugger (Live Watch): dbg_mode, dbg_in_mean (~0), dbg_out_peak,
-// audio_in_last, audio_out_last.
+// audio_in_last, audio_out_last. Looper and SD card: dbg_looper_underruns,
+// dbg_looper_overruns (both 0), dbg_sd_worst_read_us, dbg_sd_worst_write_us.
 
 #include "api/board.h"
 #include "main_helpers.h"
@@ -74,17 +90,18 @@ int main(void)
     init_audio(AUDIO_SAMPLE_RATE_HZ);
     init_pedal();
     start_boot_beep();
+    init_looper();      // may take a second; the audio is already running
 
     for (;;)
     {
         wait_for_next_millisecond();
-        poll_inputs();
+        handle_buttons();
+        print_encoder_presses();
         poll_pedal();
+        poll_looper();
 
         if (!status_tick_is_due()) { continue; }    // every 50 ms
         end_boot_beep_when_done();
-        handle_test_mode_button();
-        handle_effect_button();
         update_meters();
         update_status_leds();
     }

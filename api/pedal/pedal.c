@@ -30,7 +30,7 @@ static const char *const effect_names[EFFECT_COUNT] = {
 };
 
 // The audio engine's samples are integers, -AUDIO_FULL_SCALE..AUDIO_FULL_SCALE-1
-// (16-bit with I2S, 12-bit on-chip). The effects work in float, -1..1.
+// (24-bit with I2S, 12-bit on-chip). The effects work in float, -1..1.
 #define SAMPLE_FULL_SCALE ((float)AUDIO_FULL_SCALE)
 
 static fx_boost_t boost_state;

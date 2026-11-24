@@ -5,7 +5,8 @@ against it before trusting the details._
 
 The whole pedal on one page: what is wired to the board, and what the firmware
 does with it. For a closer look at the audio path and the knobs, see
-[Dataflow](dataflow.md).
+[Dataflow](dataflow.md). The looper and the SD card are on their own page:
+[Looper](looper.md). The diagram below predates the I2S audio path and the looper.
 
 ```mermaid
 flowchart TB
@@ -96,9 +97,9 @@ values:
 
 | Shared value | Written by | Read by |
 |---|---|---|
-| Which effect is on | Main loop (BUTTON2) | Audio interrupt |
-| Knob targets (gain, drive, level) | Main loop (encoders, and BUTTON2 restoring an effect's saved knobs) | Audio interrupt, which glides toward them |
-| Test mode (normal, tone, silence) | Main loop (BUTTON1, and the boot beep) | Audio interrupt |
+| Which effect is on | Main loop (P0.15 button) | Audio interrupt |
+| Knob targets (gain, drive, level) | Main loop (encoders, and the P0.15 button restoring an effect's saved knobs) | Audio interrupt, which glides toward them |
+| Test mode (normal, tone, silence) | Main loop (P0.14 button, and the boot beep) | Audio interrupt |
 | Sample count | Audio interrupt | Main loop, as its 1 ms clock |
 | Input average and output peak | Audio interrupt | Main loop, every 50 ms, for LED2 |
 
@@ -111,11 +112,11 @@ values:
 | Effect | Changes the sample: boost makes it louder, overdrive distorts it, bypass leaves it alone |
 | DAC | Turns the number back into a voltage |
 | Encoders | Four knobs, each 0.0 to 1.0 in 40 clicks. `api/pedal` decides what they control: boost uses knob 0 for gain; overdrive uses knob 0 for drive and knob 1 for level. Each effect remembers where its knobs were left |
-| BUTTON1 | Cycles the test mode: normal, 1 kHz test tone, silence. Effects are only heard in normal mode |
-| BUTTON2 | Steps to the next effect: bypass, boost, overdrive |
-| LED1 | Shows the test mode: slow blink = normal, fast blink = tone, solid = silence |
+| BUTTON1 (P15.13) | Plays or stops the loop; held, erases it |
+| BUTTON2 (P15.12) | Starts and ends recording a loop (32 s at most), then layers on it |
+| P0.15 button | Steps to the next effect: bypass, boost, overdrive |
+| P0.14 button | Cycles the test mode: normal, 1 kHz test tone, silence. Effects are only heard in normal mode |
+| P0.13 button | Starts and ends a layer. P0.12 is read but unused |
+| LED1 | Shows what the looper is doing ([Looper](looper.md)), otherwise the test mode: slow blink = normal, fast blink = tone, solid = silence |
 | LED2 | Blinks fast if the input bias is wrong; otherwise lights when there is output signal |
 | Debug UART | Carries `printf` text to the laptop through the board's USB debugger |
-
-Four more button inputs (P0.12 to P0.15) are read by the firmware but nothing
-uses them yet.
