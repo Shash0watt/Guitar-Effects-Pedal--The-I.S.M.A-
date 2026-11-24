@@ -18,7 +18,8 @@
 bool loop_file_open(uint32_t *samples);    // mount the card, open or create the file, read its length
 const char *loop_file_problem(void);       // why the last loop_file_open() failed, to print
 bool loop_file_write_length(uint32_t samples);
-bool loop_file_read_chunk(uint32_t chunk, void *data);
-bool loop_file_write_chunks(uint32_t first_chunk, const void *data, uint32_t count);   // one card command
+// Any number of neighboring chunks, in one card command.
+bool loop_file_read_chunks(uint32_t first_chunk, void *data, uint32_t count);
+bool loop_file_write_chunks(uint32_t first_chunk, const void *data, uint32_t count);
 
 #endif /* LOOP_FILE_H */

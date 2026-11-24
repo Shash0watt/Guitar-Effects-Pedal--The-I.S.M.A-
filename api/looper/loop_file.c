@@ -2,11 +2,14 @@
 //
 //   byte 0    RIFF header, "fmt " chunk
 //   byte 36   "JUNK" chunk: padding that players skip. It marks the file as ours.
-//   byte 504  "data" chunk header
-//   byte 512  samples, packed 24-bit little-endian
+//   16376     "data" chunk header
+//   16384     samples, packed 24-bit little-endian
 //
-// The padding makes the samples start on a sector boundary, so every chunk is
-// 3 whole sectors.
+// The padding makes the samples start 16 KB into the file. Every chunk is then
+// 3 whole sectors, and every batch of 8 chunks starts and ends on a 4 KB
+// boundary: cards store data in pages, and writing part of one is slow.
+// Only the first and the last sector of the header matter, so only those are
+// ever read or written.
 //
 // The file is created once at its full 32 s size, in one contiguous piece.
 // After that nothing ever grows it, so recording never touches the FAT (which
@@ -24,11 +27,16 @@
 #include "diskio.h"
 #include <string.h>
 
-#define HEADER_BYTES      512U
+#define HEADER_BYTES      16384U
 #define JUNK_OFFSET       36U
 #define MAGIC_OFFSET      (JUNK_OFFSET + 8U)     // inside the JUNK chunk
 #define DATA_OFFSET       (HEADER_BYTES - 8U)
 #define FILE_BYTES        (HEADER_BYTES + LOOP_MAX_CHUNKS * LOOP_CHUNK_BYTES)
+
+#define SECTOR            SD_CARD_SECTOR_BYTES
+#define TAIL_START        (HEADER_BYTES - SECTOR)     // the header's last sector
+#define DATA_TAG          (DATA_OFFSET - TAIL_START)  // offsets within it
+#define DATA_SIZE         (DATA_TAG + 4U)
 
 #define MAGIC             0x414D5349U            // "ISMA"
 
@@ -42,7 +50,8 @@ static FATFS filesystem;
 static FIL file;
 static DWORD link_map[LINK_MAP_ENTRIES];
 static LBA_t first_sector;        // of the file, on the card
-static uint8_t header[HEADER_BYTES];
+static uint8_t head[SECTOR];      // the first sector of the header
+static uint8_t tail[SECTOR];      // and the last
 static const char *problem = "";
 
 // Watch this in the debugger: FatFs's result code from opening the card and the file.
@@ -51,23 +60,23 @@ volatile FRESULT dbg_loop_file_result;
 
 // --- little-endian numbers in the header ---
 
-static void put16(uint32_t offset, uint32_t value)
+static void put16(uint8_t *at, uint32_t value)
 {
-    header[offset]     = (uint8_t)value;
-    header[offset + 1] = (uint8_t)(value >> 8);
+    at[0] = (uint8_t)value;
+    at[1] = (uint8_t)(value >> 8);
 }
 
-static void put32(uint32_t offset, uint32_t value)
+static void put32(uint8_t *at, uint32_t value)
 {
-    put16(offset, value);
-    put16(offset + 2, value >> 16);
+    put16(at, value);
+    put16(at + 2, value >> 16);
 }
 
-static uint32_t get16(uint32_t offset) { return header[offset] | ((uint32_t)header[offset + 1] << 8); }
-static uint32_t get32(uint32_t offset) { return get16(offset) | (get16(offset + 2) << 16); }
+static uint32_t get16(const uint8_t *at) { return at[0] | ((uint32_t)at[1] << 8); }
+static uint32_t get32(const uint8_t *at) { return get16(at) | (get16(at + 2) << 16); }
 
-static void put_tag(uint32_t offset, const char *tag) { memcpy(&header[offset], tag, 4); }
-static bool has_tag(uint32_t offset, const char *tag) { return memcmp(&header[offset], tag, 4) == 0; }
+static void put_tag(uint8_t *at, const char *tag)       { memcpy(at, tag, 4); }
+static bool has_tag(const uint8_t *at, const char *tag) { return memcmp(at, tag, 4) == 0; }
 
 
 // --- header ---
@@ -76,40 +85,42 @@ static void build_header(uint32_t samples)
 {
     uint32_t data_bytes = samples * LOOP_SAMPLE_BYTES;
 
-    memset(header, 0, sizeof header);
-    put_tag(0, "RIFF");
-    put32(4, HEADER_BYTES - 8U + data_bytes + (data_bytes & 1U));   // odd chunks count a pad byte
-    put_tag(8, "WAVE");
+    memset(head, 0, sizeof head);
+    memset(tail, 0, sizeof tail);
+    put_tag(&head[0], "RIFF");
+    put32(&head[4], HEADER_BYTES - 8U + data_bytes + (data_bytes & 1U));   // odd chunks count a pad byte
+    put_tag(&head[8], "WAVE");
 
-    put_tag(12, "fmt ");
-    put32(16, 16);                                          // size of this chunk
-    put16(20, 1);                                           // PCM
-    put16(22, 1);                                           // mono
-    put32(24, AUDIO_SAMPLE_RATE_HZ);
-    put32(28, AUDIO_SAMPLE_RATE_HZ * LOOP_SAMPLE_BYTES);    // bytes per second
-    put16(32, LOOP_SAMPLE_BYTES);                           // bytes per frame
-    put16(34, LOOP_SAMPLE_BYTES * 8U);                      // bits per sample
+    put_tag(&head[12], "fmt ");
+    put32(&head[16], 16);                                          // size of this chunk
+    put16(&head[20], 1);                                           // PCM
+    put16(&head[22], 1);                                           // mono
+    put32(&head[24], AUDIO_SAMPLE_RATE_HZ);
+    put32(&head[28], AUDIO_SAMPLE_RATE_HZ * LOOP_SAMPLE_BYTES);    // bytes per second
+    put16(&head[32], LOOP_SAMPLE_BYTES);                           // bytes per frame
+    put16(&head[34], LOOP_SAMPLE_BYTES * 8U);                      // bits per sample
 
-    put_tag(JUNK_OFFSET, "JUNK");
-    put32(JUNK_OFFSET + 4, DATA_OFFSET - MAGIC_OFFSET);
-    put32(MAGIC_OFFSET, MAGIC);
+    put_tag(&head[JUNK_OFFSET], "JUNK");
+    put32(&head[JUNK_OFFSET + 4], DATA_OFFSET - MAGIC_OFFSET);
+    put32(&head[MAGIC_OFFSET], MAGIC);
 
-    put_tag(DATA_OFFSET, "data");
-    put32(DATA_OFFSET + 4, data_bytes);
+    put_tag(&tail[DATA_TAG], "data");
+    put32(&tail[DATA_SIZE], data_bytes);
 }
 
-// Reads the loop's length out of header[]. False = not a file we wrote.
+// Reads the loop's length out of head[] and tail[]. False = not a file we wrote.
 static bool parse_header(uint32_t *samples)
 {
-    if (!has_tag(0, "RIFF") || !has_tag(8, "WAVE") || !has_tag(12, "fmt ") ||
-        !has_tag(JUNK_OFFSET, "JUNK") || !has_tag(DATA_OFFSET, "data") ||
-        get32(MAGIC_OFFSET) != MAGIC)
+    if (!has_tag(&head[0], "RIFF") || !has_tag(&head[8], "WAVE") || !has_tag(&head[12], "fmt ") ||
+        !has_tag(&head[JUNK_OFFSET], "JUNK") || !has_tag(&tail[DATA_TAG], "data") ||
+        get32(&head[MAGIC_OFFSET]) != MAGIC)
     {
         return false;
     }
-    uint32_t length = get32(DATA_OFFSET + 4) / LOOP_SAMPLE_BYTES;
-    bool is_playable = get16(20) == 1U && get16(22) == 1U && get32(24) == AUDIO_SAMPLE_RATE_HZ &&
-                       get16(34) == LOOP_SAMPLE_BYTES * 8U && length <= LOOP_MAX_SAMPLES;
+    uint32_t length = get32(&tail[DATA_SIZE]) / LOOP_SAMPLE_BYTES;
+    bool is_playable = get16(&head[20]) == 1U && get16(&head[22]) == 1U &&
+                       get32(&head[24]) == AUDIO_SAMPLE_RATE_HZ &&
+                       get16(&head[34]) == LOOP_SAMPLE_BYTES * 8U && length <= LOOP_MAX_SAMPLES;
 
     *samples = is_playable ? length : 0U;     // 0: e.g. recorded at another sample rate
     return true;
@@ -170,7 +181,7 @@ static bool open_existing(uint32_t *samples)
 {
     if (f_open(&file, LOOPER_FILE, FA_OPEN_EXISTING | FA_READ | FA_WRITE) != FR_OK) { return false; }
     if (f_size(&file) == FILE_BYTES && build_link_map() &&
-        read_at(0, header, HEADER_BYTES) && parse_header(samples))
+        read_at(0, head, SECTOR) && read_at(TAIL_START, tail, SECTOR) && parse_header(samples))
     {
         return true;
     }
@@ -216,13 +227,14 @@ bool loop_file_open(uint32_t *samples)
 bool loop_file_write_length(uint32_t samples)
 {
     build_header(samples);
-    return write_at(0, header, HEADER_BYTES) && f_sync(&file) == FR_OK;
+    return write_at(0, head, SECTOR) && write_at(TAIL_START, tail, SECTOR) && f_sync(&file) == FR_OK;
 }
+
 
 // --- samples ---
 
-#define SECTORS_PER_CHUNK  (LOOP_CHUNK_BYTES / SD_CARD_SECTOR_BYTES)
-_Static_assert(LOOP_CHUNK_BYTES % SD_CARD_SECTOR_BYTES == 0 && HEADER_BYTES % SD_CARD_SECTOR_BYTES == 0,
+#define SECTORS_PER_CHUNK  (LOOP_CHUNK_BYTES / SECTOR)
+_Static_assert(LOOP_CHUNK_BYTES % SECTOR == 0 && HEADER_BYTES % SECTOR == 0,
                "chunks must be whole sectors");
 
 // False when any of the chunks is outside the file: never write outside it.
@@ -233,13 +245,13 @@ static bool chunks_are_in_file(uint32_t first_chunk, uint32_t count)
 
 static LBA_t sector_of_chunk(uint32_t chunk)
 {
-    return first_sector + HEADER_BYTES / SD_CARD_SECTOR_BYTES + chunk * SECTORS_PER_CHUNK;
+    return first_sector + HEADER_BYTES / SECTOR + chunk * SECTORS_PER_CHUNK;
 }
 
-bool loop_file_read_chunk(uint32_t chunk, void *data)
+bool loop_file_read_chunks(uint32_t first_chunk, void *data, uint32_t count)
 {
-    return chunks_are_in_file(chunk, 1) &&
-           disk_read(filesystem.pdrv, data, sector_of_chunk(chunk), SECTORS_PER_CHUNK) == RES_OK;
+    return chunks_are_in_file(first_chunk, count) &&
+           disk_read(filesystem.pdrv, data, sector_of_chunk(first_chunk), count * SECTORS_PER_CHUNK) == RES_OK;
 }
 
 bool loop_file_write_chunks(uint32_t first_chunk, const void *data, uint32_t count)

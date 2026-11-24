@@ -40,7 +40,7 @@ flowchart LR
     play["Play ring<br/>48 chunks, 0.52 s"] --> mix
     subgraph main_loop["Main loop: poll_looper(), may wait for the card"]
         record --> write["Write 16 chunks at once"]
-        read["Read a chunk"] --> play
+        read["Read 8 chunks at once"] --> play
     end
     write --> card["looper/loop.wav"]
     card --> read
@@ -52,7 +52,7 @@ flowchart LR
 ```
 
 A chunk is 512 samples: 1536 bytes, exactly 3 sectors, 11 ms. A card sometimes
-goes quiet for 100 ms or more; the rings cover up to half a second of that.
+goes quiet for 100 ms or more; the rings cover 0.4 to 0.5 s of that.
 Chunks are written 16 at a time because the card's current pulses while it
 stores data can be heard: `WRITE_BATCH` in `api/looper/looper.c`.
 While the main loop waits, a low-priority interrupt (PendSV, every 1 ms) keeps
@@ -79,10 +79,11 @@ waiting for the card and the loop would come out too long.
 
 | Symptom | Look at |
 |---|---|
-| "no SD card found" | Is the card seated? `dbg_sd_init_step` is the step that failed: 1 controller, 2 no answer from a card, 3 identifying it, 4 switching to 4 lines. Also `dbg_sd_last_error` |
+| "no SD card found" | Is the card seated? `dbg_sd_init_step` is the step that failed: 1 controller, 2 no answer from a card, 3 identifying it, 4 switching to 4 lines, 5 reading. Also `dbg_sd_last_error` |
 | "the SD card is write protected" | The card itself refuses writes (worn out, or locked); use another one. A computer shows it as read-only too |
 | "the SD card is not FAT32 or FAT16" | exFAT (most cards over 32 GB) isn't supported |
 | "could not ..." | `dbg_loop_file_result` (a FatFs `FRESULT`), `dbg_sd_write_status`, `dbg_sd_last_error` |
+| How fast the card is | `dbg_sd_bus_hz` (24 MHz, or 12 MHz after an error). KB/s = 512000 * `dbg_sd_read_sectors` / `dbg_sd_read_us`, and the same with `write` |
 | "the SD card is too slow" | `dbg_sd_worst_write_us`: over 500000 means a stall longer than the record ring |
 | Gaps in playback | `dbg_looper_underruns` counts missing samples, `dbg_sd_worst_read_us` the slowest read |
 | Overdub missing in places | `dbg_looper_overruns` |

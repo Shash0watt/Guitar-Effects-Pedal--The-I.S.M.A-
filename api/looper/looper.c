@@ -10,7 +10,8 @@
 //
 // A card draws pulses of current while it stores data, and they can be heard.
 // So the main loop lets chunks pile up and writes WRITE_BATCH of them in one
-// command: a few short bursts a second instead of a steady 92 Hz buzz.
+// command: a few short bursts a second instead of a steady 92 Hz buzz. Reads are
+// batched too. One big transfer is also much faster than many small ones.
 //
 // A ring is an array of slots, one chunk each. One side only moves the head
 // and the other only moves the tail, so they need no lock. Head and tail count
@@ -36,6 +37,8 @@
 #define RECORD_SLOTS         64U
 #define PLAY_SLOTS           48U
 #define WRITE_BATCH          16U      // 16 chunks = 24 KB, every 175 ms. 1 = write each one at once
+#define WRITE_MOST           32U      // in one command, when catching up after a stall
+#define READ_BATCH           8U       // 8 chunks = 12 KB, every 87 ms. Leaves 40 slots, 0.44 s, at worst
 #define CARD_JOBS_PER_POLL   4U
 
 // Fades at the ends of the recording, and around overdubs and stopping, so
@@ -504,7 +507,7 @@ static uint32_t chunks_in_next_write(void)
 {
     uint32_t first = record_read_slot();
     uint32_t limit = record_slots_used();
-    if (limit > WRITE_BATCH)          { limit = WRITE_BATCH; }
+    if (limit > WRITE_MOST)           { limit = WRITE_MOST; }
     if (limit > RECORD_SLOTS - first) { limit = RECORD_SLOTS - first; }
 
     uint32_t count = 1;
@@ -536,26 +539,6 @@ static bool save_length(void)
     return true;
 }
 
-static bool read_one_chunk(void)
-{
-    uint32_t samples = loop_samples;
-    if (samples == 0 || play_slots_used() == PLAY_SLOTS) { return false; }
-    if (state == LOOPER_STOPPING) { return false; }        // about to be thrown away
-
-    uint32_t chunk = next_chunk_to_read;
-    uint32_t first_sample = chunk * LOOP_CHUNK_SAMPLES;
-    slot_t *slot = &play_slots[play_write_slot()];
-    if (!loop_file_read_chunk(chunk, play_data[play_write_slot()])) { card_failed(); return false; }
-
-    uint32_t samples_left = samples - first_sample;
-    slot->chunk = chunk;
-    slot->count = (samples_left < LOOP_CHUNK_SAMPLES) ? samples_left : LOOP_CHUNK_SAMPLES;
-    slot->is_overdub = false;
-    publish_play_slot();
-    next_chunk_to_read = (first_sample + slot->count >= samples) ? 0 : chunk + 1U;
-    return true;
-}
-
 static bool write_is_waiting_for(uint32_t chunk)
 {
     for (uint32_t index = record_tail; index != record_head; index++)
@@ -565,17 +548,55 @@ static bool write_is_waiting_for(uint32_t chunk)
     return false;
 }
 
-// A read must wait for a write of the same chunk: see the top of this file.
-static bool can_read(void)
+// How many chunks to read next, in one read: they must follow each other both
+// in the loop and in memory, and none may have a write waiting (see the top of
+// this file). 0 = nothing to read for now.
+static uint32_t chunks_in_next_read(void)
 {
-    return loop_samples > 0 && !write_is_waiting_for(next_chunk_to_read);
+    uint32_t chunk_count = (loop_samples + LOOP_CHUNK_SAMPLES - 1U) / LOOP_CHUNK_SAMPLES;
+    uint32_t free_slots = PLAY_SLOTS - play_slots_used();
+    if (chunk_count == 0 || free_slots == 0 || state == LOOPER_STOPPING) { return 0; }
+
+    // While the loop runs, wait until a whole batch is free.
+    if ((state == LOOPER_PLAYING || state == LOOPER_OVERDUBBING) && free_slots < READ_BATCH) { return 0; }
+
+    uint32_t limit = READ_BATCH;
+    if (limit > free_slots)                        { limit = free_slots; }
+    if (limit > PLAY_SLOTS - play_write_slot())    { limit = PLAY_SLOTS - play_write_slot(); }
+    if (limit > chunk_count - next_chunk_to_read)  { limit = chunk_count - next_chunk_to_read; }
+
+    uint32_t count = 0;
+    while (count < limit && !write_is_waiting_for(next_chunk_to_read + count)) { count++; }
+    return count;
+}
+
+static bool read_chunks(uint32_t count)
+{
+    if (count == 0) { return false; }
+    uint32_t samples = loop_samples;
+    if (!loop_file_read_chunks(next_chunk_to_read, play_data[play_write_slot()], count))
+    {
+        card_failed();
+        return false;
+    }
+    for (uint32_t index = 0; index < count; index++)
+    {
+        uint32_t chunk = next_chunk_to_read;
+        uint32_t samples_left = samples - chunk * LOOP_CHUNK_SAMPLES;
+        bool is_last = (samples_left <= LOOP_CHUNK_SAMPLES);
+        play_slots[play_write_slot()] = (slot_t){ .chunk = chunk,
+                                                  .count = is_last ? samples_left : LOOP_CHUNK_SAMPLES };
+        publish_play_slot();
+        next_chunk_to_read = is_last ? 0 : chunk + 1U;
+    }
+    return true;
 }
 
 // Reading is more urgent when the play ring is nearer to running out than the
 // record ring is to filling up.
 static bool should_read_first(void)
 {
-    return play_slots_used() < RECORD_SLOTS - record_slots_used() && can_read();
+    return play_slots_used() < RECORD_SLOTS - record_slots_used();
 }
 
 // Waits for a full batch while more chunks are coming. Otherwise writes what
@@ -592,11 +613,11 @@ static bool should_write(void)
 static bool do_one_card_job(void)
 {
     if (state == LOOPER_NO_CARD) { return false; }
-    if (should_read_first() && read_one_chunk()) { return true; }
+    if (should_read_first() && read_chunks(chunks_in_next_read())) { return true; }
     if (state == LOOPER_NO_CARD) { return false; }
     if (should_write())          { return write_waiting_chunks(); }
     if (record_slots_used() == 0 && save_length()) { return true; }
-    return state != LOOPER_NO_CARD && can_read() && read_one_chunk();
+    return state != LOOPER_NO_CARD && read_chunks(chunks_in_next_read());
 }
 
 static void print_state_changes(void)

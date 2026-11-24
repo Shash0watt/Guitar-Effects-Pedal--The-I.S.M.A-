@@ -17,9 +17,10 @@
 
 #define SDMMC_BASE_CLOCK_HZ   48000000U                  // 288 MHz PLL / 6
 #define CLOCK_DIVIDER_INIT    XMC_SDMMC_CLK_DIV_128      // 375 kHz: cards must start under 400 kHz
-// 12 MHz on 4 lines is ~6 MB/s. The looper needs 0.3 MB/s, so there is no
-// reason to run closer to the 25 MHz limit.
-#define CLOCK_DIVIDER_RUN     XMC_SDMMC_CLK_DIV_4
+// 24 MHz on 4 lines is up to 12 MB/s; 25 MHz is the limit without the special
+// high-speed mode. If a transfer fails, the bus drops to 12 MHz and stays there.
+#define CLOCK_DIVIDER_FAST    XMC_SDMMC_CLK_DIV_2
+#define CLOCK_DIVIDER_SAFE    XMC_SDMMC_CLK_DIV_4
 
 #define COMMAND_TIMEOUT_MS    100U
 #define CARD_DETECT_TIMEOUT_MS 1000U  // the controller debounces its card-detect input
@@ -64,7 +65,7 @@
                               (1UL << SDMMC_TRANSFER_MODE_ACMD_EN_Pos))   // auto CMD12 at the end
 
 // The last step to start. If it isn't INIT_DONE, that step failed.
-typedef enum { INIT_CONTROLLER = 1, INIT_POWER_UP, INIT_IDENTIFY, INIT_FAST_BUS, INIT_DONE } init_step_t;
+typedef enum { INIT_CONTROLLER = 1, INIT_POWER_UP, INIT_IDENTIFY, INIT_FAST_BUS, INIT_TEST_READ, INIT_DONE } init_step_t;
 typedef enum { RESPONSE_NONE, RESPONSE_R1, RESPONSE_R1B, RESPONSE_R2, RESPONSE_R3 } response_t;
 
 static bool card_is_ready;
@@ -77,6 +78,9 @@ static uint32_t card_sectors;
 // must stay well below the looper's buffer time (RECORD_SLOTS and PLAY_SLOTS in looper.c).
 volatile uint32_t dbg_sd_worst_read_us;
 volatile uint32_t dbg_sd_worst_write_us;
+volatile uint32_t dbg_sd_read_us, dbg_sd_read_sectors;      // totals: 512000 * sectors / us = KB/s
+volatile uint32_t dbg_sd_write_us, dbg_sd_write_sectors;
+volatile uint32_t dbg_sd_bus_hz;
 volatile uint32_t dbg_sd_last_error;     // event bits of the last failed command or transfer
 volatile uint32_t dbg_sd_init_step;      // where the last init_sd_card() got to: see init_step_t
 volatile uint32_t dbg_sd_write_status;   // R1 error bits of the last refused write; bit 26 = write protected
@@ -102,10 +106,13 @@ static void wait_ms(uint32_t milliseconds)
     while (!has_elapsed(start, milliseconds)) { }
 }
 
-static void note_worst_time(volatile uint32_t *worst_us, uint32_t start)
+static void note_time(uint32_t start, uint32_t sectors,
+                      volatile uint32_t *worst_us, volatile uint32_t *total_us, volatile uint32_t *total_sectors)
 {
     uint32_t us = (DWT->CYCCNT - start) / (SystemCoreClock / 1000000U);
     if (us > *worst_us) { *worst_us = us; }
+    *total_us += us;
+    *total_sectors += sectors;
 }
 
 
@@ -160,6 +167,7 @@ static bool set_bus_clock(XMC_SDMMC_SDCLK_FREQ_SEL_t divider)
         if (has_elapsed(start, COMMAND_TIMEOUT_MS)) { return false; }
     }
     XMC_SDMMC_SDClockEnable(XMC_SDMMC);
+    dbg_sd_bus_hz = SDMMC_BASE_CLOCK_HZ / (2U * (uint32_t)divider);      // the field holds divider / 2
     return true;
 }
 
@@ -367,7 +375,7 @@ static bool use_fast_bus(void)
 {
     if (!send_app(6, 2, RESPONSE_R1)) { return false; }                           // card: 4 lines
     XMC_SDMMC->HOST_CTRL |= (uint8_t)SDMMC_HOST_CTRL_DATA_TX_WIDTH_Msk;           // us: 4 lines
-    return set_bus_clock(CLOCK_DIVIDER_RUN);
+    return set_bus_clock(CLOCK_DIVIDER_FAST);
 }
 
 
@@ -421,8 +429,9 @@ static bool transfer(uint32_t sector, uint8_t *read_to, const uint8_t *write_fro
     uint32_t command = (is_read ? 17U : 24U) + (is_multi ? 1U : 0U);   // 17/18 read, 24/25 write
     uint32_t address = card_is_high_capacity ? sector : sector * SD_CARD_SECTOR_BYTES;
 
-    uint32_t old_errors = 0;               // left over from earlier commands
-    if (!wait_until_card_is_ready(&old_errors)) { return false; }
+    // ACMD23: says how much is coming, so the card can erase it all at once
+    // beforehand. Only a hint; a card may ignore it.
+    if (!is_read && is_multi) { send_app(23, count, RESPONSE_R1); }
 
     XMC_SDMMC->BLOCK_SIZE = SD_CARD_SECTOR_BYTES;
     XMC_SDMMC->BLOCK_COUNT = (uint16_t)count;
@@ -445,16 +454,28 @@ static bool transfer(uint32_t sector, uint8_t *read_to, const uint8_t *write_fro
     return is_read || write_was_accepted(is_multi);
 }
 
-// One retry: a single CRC error on the bus shouldn't end a recording.
+// One retry, on a slower bus: a single error shouldn't end a recording.
 static bool transfer_with_retry(uint32_t sector, uint8_t *read_to, const uint8_t *write_from, uint32_t count)
 {
     if (!card_is_ready || count == 0U || count > MAX_SECTORS_PER_TRANSFER) { return false; }
     if (sector >= card_sectors || count > card_sectors - sector)           { return false; }
 
     if (transfer(sector, read_to, write_from, count)) { return true; }
+    set_bus_clock(CLOCK_DIVIDER_SAFE);
     if (transfer(sector, read_to, write_from, count)) { return true; }
     card_is_ready = false;                  // pulled out or broken; init_sd_card() to try again
     return false;
+}
+
+// Checks that the fast bus clock works with this card.
+static bool test_read(void)
+{
+    static uint8_t scratch[SD_CARD_SECTOR_BYTES];
+    for (uint32_t repeat = 0; repeat < 8U; repeat++)
+    {
+        if (!transfer(0, scratch, NULL, 1)) { return false; }
+    }
+    return true;
 }
 
 
@@ -476,6 +497,8 @@ bool init_sd_card(void)
     if (!identify_card())   { return false; }
     dbg_sd_init_step = INIT_FAST_BUS;
     if (!use_fast_bus())    { return false; }
+    dbg_sd_init_step = INIT_TEST_READ;
+    if (!test_read() && !(set_bus_clock(CLOCK_DIVIDER_SAFE) && test_read())) { return false; }
 
     dbg_sd_init_step = INIT_DONE;
     card_is_ready = true;
@@ -490,7 +513,7 @@ bool sd_card_read(uint32_t sector, void *data, uint32_t count)
 {
     uint32_t start = DWT->CYCCNT;
     bool ok = transfer_with_retry(sector, (uint8_t *)data, NULL, count);
-    note_worst_time(&dbg_sd_worst_read_us, start);
+    note_time(start, count, &dbg_sd_worst_read_us, &dbg_sd_read_us, &dbg_sd_read_sectors);
     return ok;
 }
 
@@ -499,7 +522,7 @@ bool sd_card_write(uint32_t sector, const void *data, uint32_t count)
 {
     uint32_t start = DWT->CYCCNT;
     bool ok = transfer_with_retry(sector, NULL, (const uint8_t *)data, count);
-    note_worst_time(&dbg_sd_worst_write_us, start);
+    note_time(start, count, &dbg_sd_worst_write_us, &dbg_sd_write_us, &dbg_sd_write_sectors);
     return ok;
 }
 
