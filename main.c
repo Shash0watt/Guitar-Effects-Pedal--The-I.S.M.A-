@@ -37,36 +37,56 @@
 *                                                                              
 *****************************************************************************/
 
-#include "cybsp.h"
-#include "cy_utils.h"
-#include "hx8357.h"
+// Guitar pedal firmware. The audio engine (api/audio) runs in an interrupt:
+// audio in -> the pedalboard's chain of effects -> audio out. AUDIO_USE_I2S in
+// api/board.h picks the converters: PCM1808 in / PCM5102 out over I2S (1), or
+// the on-chip ADC on P14.0 and DAC on P14.8 (0). The encoders are read every
+// 1 ms from SysTick (I2S builds).
+//
+// The screen (api/ui) is the pedal's front panel; api/pedalboard holds what it
+// shows: presets, the chain of pedals, tempo, tuner, settings.
+//   encoders            what the screen says above each one
+//   BUTTON1 (P15.13)    tap tempo
+//   BUTTON2 (P15.12)    home: next pedal; elsewhere: back to home
+//   footswitch (P0.15)  tap: selected pedal on/off; hold: tuner
+//
+// Every boot plays a 1 kHz beep for 1 s, then switches to passthrough. The
+// System screen's TEST SIGNAL plays the tone or mutes the output on demand.
+//
+// LED1 shows the audio test mode: slow blink (1 Hz) normal playing, fast blink
+// (5 Hz) 1 kHz tone, solid on silence.
+// LED2 shows the signal:
+//   fast blink (10 Hz)   input bias is wrong: the input averages far from 0
+//                        (on-chip path: check P14.0's 10k/10k divider and
+//                        its 3.3 V wire)
+//   on                   signal present on the output
+//   off                  bias OK, silence
+//
+// Debugger (Live Watch): dbg_in_mean (~0), dbg_out_peak, audio_in_last,
+// audio_out_last, dbg_gfx_pixels_sent.
+
+#include "api/board.h"
+#include "main_helpers.h"
 
 int main(void)
 {
-    cy_rslt_t result;
-
-    /* Initialize the device and board peripherals */
-    result = cybsp_init();
-    if (result != CY_RSLT_SUCCESS)
-    {
-        CY_ASSERT(0);
-    }
-
-    display_init();
-
-    /* Milestone 5 check: red, green and blue full-screen fills, then a white
-     * 100x50 box that should sit 20 pixels in and 30 pixels down from the
-     * top-left corner. Each full-screen fill takes a few seconds at 1 MHz. */
-    display_fill_screen(DISPLAY_COLOR_RED);
-    XMC_Delay(500);
-    display_fill_screen(DISPLAY_COLOR_GREEN);
-    XMC_Delay(500);
-    display_fill_screen(DISPLAY_COLOR_BLUE);
-    XMC_Delay(500);
-    display_fill_rectangle(20, 30, 100, 50, DISPLAY_COLOR_WHITE);
+    init_board();
+    init_ui();                  // before the audio starts: it blocks for about 1 s
+    init_audio(AUDIO_SAMPLE_RATE_HZ);
+    init_pedal();
+    init_inputs();
+    start_boot_beep();
 
     for (;;)
     {
+        wait_for_next_millisecond();
+        poll_inputs();
+        ui_poll();
+
+        if (!status_tick_is_due()) { continue; }    // every 50 ms
+        end_boot_beep_when_done();
+        update_meters();
+        update_status_leds();
     }
 }
 

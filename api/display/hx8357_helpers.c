@@ -13,15 +13,105 @@
 // The USIC raises exactly one of the two receive flags per word (which one
 // depends on whether it counts the word as the first of a frame), and it does
 // so on the last sampling edge, so either flag means "byte finished".
-void spi_write_byte(uint8_t byte)
+// SPI sends and receives at the same time: this returns the byte that came
+// back on MISO while `byte` went out.
+//
+// The receive side has two buffer stages and pixel streaming never reads them,
+// so they are full of old bytes by the time a read comes along; a full buffer
+// keeps the old bytes and drops the new one. Emptying it first makes the byte
+// read back the one that answers this transfer.
+static void empty_receive_buffer(void)
+{
+    for (int stage = 0; stage < 2; stage++) { (void)CYBSP_DISPLAY_SPI_HW->RBUF; }
+}
+
+uint8_t spi_transfer_byte(uint8_t byte)
 {
     const uint32_t receive_flags = XMC_SPI_CH_STATUS_FLAG_RECEIVE_INDICATION |
                                    XMC_SPI_CH_STATUS_FLAG_ALTERNATIVE_RECEIVE_INDICATION;
 
+    empty_receive_buffer();
     XMC_SPI_CH_Transmit(CYBSP_DISPLAY_SPI_HW, byte, XMC_SPI_CH_MODE_STANDARD);
     while ((XMC_SPI_CH_GetStatusFlag(CYBSP_DISPLAY_SPI_HW) & receive_flags) == 0U) { }
     XMC_SPI_CH_ClearStatusFlag(CYBSP_DISPLAY_SPI_HW, receive_flags);
-    (void)XMC_SPI_CH_GetReceivedData(CYBSP_DISPLAY_SPI_HW);
+    return (uint8_t)XMC_SPI_CH_GetReceivedData(CYBSP_DISPLAY_SPI_HW);
+}
+
+void spi_write_byte(uint8_t byte)
+{
+    (void)spi_transfer_byte(byte);
+}
+
+// Reading from the display needs a much slower clock than writing to it.
+// These are the divider settings the debugger reads were checked with
+// (about 1 MHz). The write clock is saved and put back afterwards.
+#define READ_CLOCK_FIELDS (USIC_CH_BRG_PDIV_Msk | USIC_CH_BRG_PCTQ_Msk | USIC_CH_BRG_DCTQ_Msk)
+#define READ_CLOCK_VALUES ((72UL << USIC_CH_BRG_PDIV_Pos) | (1UL << USIC_CH_BRG_PCTQ_Pos) | (1UL << USIC_CH_BRG_DCTQ_Pos))
+static uint32_t write_clock_settings;
+
+void use_read_spi_clock(void)
+{
+    write_clock_settings = CYBSP_DISPLAY_SPI_HW->BRG;
+    CYBSP_DISPLAY_SPI_HW->BRG = (write_clock_settings & ~READ_CLOCK_FIELDS) | READ_CLOCK_VALUES;
+}
+
+void restore_write_spi_clock(void)
+{
+    CYBSP_DISPLAY_SPI_HW->BRG = write_clock_settings;
+}
+
+// The board config asks for 24 MHz, the most its tool will set. Pixels read
+// back correctly at 36 MHz, so the display runs there:
+// 144 MHz / (2 * (PDIV 1 + 1)) = 36 MHz. If the picture ever shows wrong
+// pixels or noise, go back to the board config's rate by deleting the call.
+void use_36_mhz_spi_clock(void)
+{
+    XMC_USIC_CH_SetBaudrateDivider(CYBSP_DISPLAY_SPI_HW, XMC_USIC_CH_BRG_CLOCK_SOURCE_DIVIDER,
+                                   false, 1U, XMC_USIC_CH_BRG_CTQSEL_PDIV, 0U, 1U);
+}
+
+// Pixels go out as one 16-bit word each, queued ahead in the transmit FIFO
+// while earlier ones are still shifting out, so the bus never sits idle. Commands stay
+// 8-bit and use spi_write_byte() above.
+void use_16_bit_words(void)
+{
+    XMC_SPI_CH_SetWordLength(CYBSP_DISPLAY_SPI_HW, 16U);
+}
+
+void use_8_bit_words(void)
+{
+    XMC_SPI_CH_SetWordLength(CYBSP_DISPLAY_SPI_HW, 8U);
+}
+
+// A 32-word queue in front of the SPI, so pixels keep flowing while the audio
+// interrupt has the CPU. USIC2's queue memory (64 words) is shared with the
+// I2S on channel 1, which uses words 0..31; the display takes 32..63.
+#define DISPLAY_FIFO_START 32U
+
+void use_transmit_fifo(void)
+{
+    XMC_USIC_CH_TXFIFO_Configure(CYBSP_DISPLAY_SPI_HW, DISPLAY_FIFO_START,
+                                 XMC_USIC_CH_FIFO_SIZE_32WORDS, 1U);
+}
+
+// Waits until the last queued word has fully gone out. Once the queue and the
+// transmit buffer are empty, the last word is in the shift register and every
+// earlier word has already raised its receive flag, so clearing the flags then
+// and waiting for a new one catches exactly the last word. Interrupts are held
+// off until the flags are cleared (at most 32 words, about 15 us): if the
+// audio interrupt ran in between, the last word could finish before its flag
+// was cleared and this would wait forever.
+void spi_wait_until_sent(void)
+{
+    const uint32_t receive_flags = XMC_SPI_CH_STATUS_FLAG_RECEIVE_INDICATION |
+                                   XMC_SPI_CH_STATUS_FLAG_ALTERNATIVE_RECEIVE_INDICATION;
+    __disable_irq();
+    while (!XMC_USIC_CH_TXFIFO_IsEmpty(CYBSP_DISPLAY_SPI_HW)) { }
+    while (CYBSP_DISPLAY_SPI_HW->TCSR & USIC_CH_TCSR_TDV_Msk) { }
+    XMC_SPI_CH_ClearStatusFlag(CYBSP_DISPLAY_SPI_HW, receive_flags);
+    __enable_irq();
+    while ((XMC_SPI_CH_GetStatusFlag(CYBSP_DISPLAY_SPI_HW) & receive_flags) == 0U) { }
+    XMC_SPI_CH_ClearStatusFlag(CYBSP_DISPLAY_SPI_HW, receive_flags);
 }
 
 void chip_select_begin(void)
@@ -157,11 +247,12 @@ void set_pixel_format_16_bit(void)
                                   pixel_format, sizeof(pixel_format));
 }
 
-// Portrait, origin at the top-left corner. Bit 3 (0x08) swaps red and blue;
-// bits 5-7 mirror and rotate the image.
+// Landscape, 480 x 320, origin at the top-left corner. Bit 5 (0x20) swaps
+// rows and columns; bits 6 and 7 mirror them. If the picture comes out upside
+// down in the enclosure, use 0x60 instead. (0xC0 is portrait.)
 void set_orientation(void)
 {
-    static const uint8_t memory_access_settings[] = { 0xC0 };
+    static const uint8_t memory_access_settings[] = { 0xA0 };
     write_command_with_parameters(HX8357_MEMORY_ACCESS_CONTROL,
                                   memory_access_settings, sizeof(memory_access_settings));
 }
@@ -201,6 +292,7 @@ void turn_display_on(void)
 // The display keeps its own pixel memory. To draw, we tell it which rectangle
 // we are about to write (the "window"), then stream colors; it fills the
 // window left to right, top to bottom, wrapping to the next row by itself.
+// display_start_pixels() in hx8357.c does the streaming.
 // ============================================================================
 
 // Coordinates are 16 bits and go out high byte first.
@@ -234,27 +326,4 @@ void set_drawing_window(uint16_t x, uint16_t y, uint16_t width, uint16_t height)
     };
     write_command_with_parameters(HX8357_PAGE_ADDRESS_SET,
                                   row_range, sizeof(row_range));
-}
-
-// After this command every data byte is a pixel, until the next command.
-void begin_pixel_write(void)
-{
-    display_write_command(HX8357_MEMORY_WRITE);
-}
-
-// Sends the same color num_pixels times. Each pixel is 2 bytes, high byte
-// first. Chip select stays low for the whole run instead of toggling per pixel.
-void write_repeated_color(uint16_t color, uint32_t num_pixels)
-{
-    const uint8_t color_high_byte = high_byte(color);
-    const uint8_t color_low_byte = low_byte(color);
-
-    select_data_mode();
-    chip_select_begin();
-    for (uint32_t pixel_index = 0; pixel_index < num_pixels; pixel_index++)
-    {
-        spi_write_byte(color_high_byte);
-        spi_write_byte(color_low_byte);
-    }
-    chip_select_end();
 }
