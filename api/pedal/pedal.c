@@ -1,7 +1,8 @@
 // The pedal's audio: runs the pedalboard's chain (api/pedalboard) on the live
 // sound, one sample at a time, inside the audio interrupt.
 //
-//   input -> input trim -> each pedal that is on, in board order -> output level -> output
+//   input -> input trim -> each pedal that is on, in board order -> output level
+//         -> expression pedal volume -> output
 //
 // Effects with DSP so far: CLEAN BOOST (GAIN) and OVERDRIVE (DRIVE, TONE, LEVEL).
 // The other pedals on the board pass the sound through unchanged until their
@@ -37,6 +38,7 @@ static effect_state_t effect_states[PB_MAX_PEDALS];
 static int8_t state_types[PB_MAX_PEDALS];       // what each state was set up for (main loop only)
 static fx_smoothed_t input_gain;
 static fx_smoothed_t output_gain;
+static fx_smoothed_t expression_gain;
 static int applied_test_signal = TEST_SIGNAL_OFF;
 
 
@@ -51,6 +53,17 @@ static void process_stage(int index, float *sample)
     }
 }
 
+// Foot off: the volume is unchanged. Fully pressed: silent.
+// Read straight from the pedal, not stored in the pedalboard: moving it isn't
+// an edit to the preset. Squared because ears hear loudness roughly in dB:
+// halfway down is -12 dB, which feels more even than a straight line.
+static float expression_volume(void)
+{
+    if (!expression_pedal_is_connected()) { return 1.0f; }
+    const float volume = 1.0f - expression_pedal_position();
+    return volume * volume;
+}
+
 static int32_t process_chain(int32_t sample)
 {
     float value = (float)sample / SAMPLE_FULL_SCALE * fx_smoothed_next(&input_gain);
@@ -59,6 +72,8 @@ static int32_t process_chain(int32_t sample)
         if (stages[index].on) { process_stage(index, &value); }
     }
     value *= fx_smoothed_next(&output_gain);
+    expression_gain.target = expression_volume();
+    value *= fx_smoothed_next(&expression_gain);
     return (int32_t)(value * SAMPLE_FULL_SCALE);
 }
 
@@ -149,6 +164,7 @@ void init_pedal(void)
     memset(state_types, -1, sizeof(state_types));
     fx_smoothed_init(&input_gain, (float)AUDIO_SAMPLE_RATE_HZ, 1.0f);
     fx_smoothed_init(&output_gain, (float)AUDIO_SAMPLE_RATE_HZ, 1.0f);
+    fx_smoothed_init(&expression_gain, (float)AUDIO_SAMPLE_RATE_HZ, 1.0f);
     pedal_apply_board();
     audio_set_effect(process_chain);
 }

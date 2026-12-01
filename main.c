@@ -52,6 +52,9 @@
 //   BUTTON2 (P15.12)    home: next pedal; elsewhere: back to home
 //   footswitches 1-4    P0.15, P0.14, P0.13, P0.12: pedals 1-4 on/off
 //
+// Expression pedal (P14.2): volume, after the effects and before the looper, so a
+// playing loop keeps its level. Foot off or unplugged: unchanged. Fully pressed: silent.
+//
 // The looper (api/looper) has a screen in the menu. On it, two footswitches work
 // the looper instead of their pedals:
 //   P0.14   no loop yet: start recording one; press again to end it. It ends
@@ -82,7 +85,8 @@
 //   off                  bias OK, silence
 //
 // Debugger (Live Watch): dbg_in_mean (~0), dbg_out_peak, audio_in_last,
-// audio_out_last, dbg_gfx_pixels_sent. Looper and SD card: dbg_looper_underruns,
+// audio_out_last, dbg_gfx_pixels_sent,
+// dbg_expression_code (the pedal's ADC code). Looper and SD card: dbg_looper_underruns,
 // dbg_looper_overruns (both 0), dbg_sd_worst_read_us, dbg_sd_worst_write_us.
 
 #include "api/board.h"
@@ -94,6 +98,7 @@ int main(void)
     freeze_monitor_report();
     init_buttons();
     init_ui();                  // before the audio starts: it blocks for about 1 s
+    init_adc();                 // before the audio: it polls the expression pedal
     init_audio(AUDIO_SAMPLE_RATE_HZ);
     init_pedal();
     start_boot_beep();

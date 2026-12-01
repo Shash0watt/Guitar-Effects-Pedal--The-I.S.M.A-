@@ -74,7 +74,6 @@ void init_audio(uint32_t sample_rate_hz)
     init_i2s();                          // its interrupt is the sample clock
 #else
     init_dac();
-    init_adc();
     // SysTick counts core clocks: 144 MHz / 96 kHz = 1500 per sample.
     SysTick_Config(SystemCoreClock / sample_rate_hz);
     NVIC_SetPriority(SysTick_IRQn, 0);   // highest: nothing delays a sample

@@ -27,6 +27,11 @@ extern "C" {
 #define AUDIO_INPUT_PIN         P14_0   // biased to 1.65 V
 #define AUDIO_OUTPUT_PIN        P14_8
 
+// Expression pedal jack: Arduino A2, ADC group 1, channel 2 (fixed by the chip).
+// Through 1k, with 100 nF from the pin to GND. The jack must read 3.3 V with
+// nothing plugged in; a floating pin would be taken for a pedal.
+#define EXPRESSION_PEDAL_PIN    P14_2
+
 // I2S audio: USIC2 channel 1, all on port 3 (headers X1/X2). See api/i2s/i2s.c.
 // Clear of the encoders, buttons, LEDs, Ethernet, microSD and debug UART.
 #define I2S_MCLK_PIN            P3_4    // X1.1   12 MHz -> PCM1808 SCKI
@@ -124,6 +129,15 @@ bool button_was_pressed(int index);      // true once per press (a footswitch: p
 #define FOOTSWITCH_COUNT 4               // footswitch 1 is BUTTON_0, 2 is BUTTON_1...
 #define LOOPER_RECORD_BUTTON BUTTON_1    // on the Looper screen: footswitch 2, P0.14
 #define LOOPER_PLAY_BUTTON   BUTTON_2    // and footswitch 3, P0.13
+
+
+// === Expression pedal (api/expression_pedal) ===
+// A foot pedal that works like a knob. For now it is the volume, after the
+// effects and before the looper (api/pedal).
+
+void poll_expression_pedal(void);           // part of poll_inputs()
+bool expression_pedal_is_connected(void);
+float expression_pedal_position(void);      // 0 = foot off (up) .. 1 = fully pressed
 
 
 // === Audio engine (api/audio) ===
@@ -300,13 +314,17 @@ void i2s_write_frame(int32_t left, int32_t right);
 
 
 // === ADC (api/adc) ===
+// Two inputs, each on its own converter so neither delays the other: the audio
+// (used only when AUDIO_USE_I2S is 0) and the expression pedal (always used).
 // 12-bit. Each sample is the average of ADC_OVERSAMPLE quick conversions;
 // averaging 4 halves the noise.
 #define ADC_OVERSAMPLE 4   // 1, 2 or 4
 
-void init_adc(void);
+void init_adc(void);            // call once, before init_audio(): sets up both
 void adc_start_conversion(void);
 uint16_t adc_read(void);        // 0..4095, from the conversion started last
+void adc_start_expression_pedal_conversion(void);
+uint16_t adc_read_expression_pedal(void);   // the same, for the pedal
 
 
 // === DAC (api/dac) ===

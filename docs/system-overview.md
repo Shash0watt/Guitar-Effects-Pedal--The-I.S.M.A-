@@ -100,6 +100,7 @@ values:
 | The chain: which pedals, in what order, which are on | Main loop (`pedal_apply_board()`, from the pedalboard) | Audio interrupt |
 | Effect targets (gain, drive, level), input trim, output level | Main loop (the encoders, through the pedalboard) | Audio interrupt, which glides toward them |
 | Test mode (normal, tone, silence) | Main loop (the boot beep, and the System screen's TEST SIGNAL) | Audio interrupt |
+| Expression pedal position, and whether it is plugged in | Input interrupt (PendSV), every 1 ms | Audio interrupt, which glides toward it |
 | Sample count | Audio interrupt | Main loop, as its 1 ms clock |
 | Input average and output peak | Audio interrupt | Main loop, every 50 ms, for LED2 |
 
@@ -115,6 +116,7 @@ values:
 | BUTTON1 | Nothing (spare) |
 | BUTTON2 | On the home screen, selects the next pedal on the board; on any other screen, goes back to home |
 | Footswitches 1-4 (P0.15, P0.14, P0.13, P0.12) | Each turns its own pedal in the chain on or off. The first can step through presets instead (Settings) |
+| Expression pedal (P14.2) | Volume, after the effects and before the looper: foot off leaves it unchanged, fully pressed is silent. Read every 1 ms by `api/expression_pedal`; unplugged (3.3 V at the jack) it does nothing |
 | Screen | 480 x 320 HX8357-D on USIC2 ch0 (SCK P3.9, MOSI P3.8, MISO P3.7, CS P3.10, D/C P1.11), SPI at 36 MHz. The Pedalboard UI: home (the chain and the selected pedal's dials), menu (knob 1 press), presets, pedalboard editor, tuner, looper, settings, system. The pedal's state is `api/pedalboard`, the screens `api/ui/screens`, the drawing engine `api/ui/gfx.c`, the driver `api/display`. Designed first in `ui-prototype/pedalboard` |
 | Tuner | YIN pitch detection on the dry input (`api/tuner`), every 50 ms while the tuner is open |
 | P0.14 on the Looper screen | Starts and ends recording a loop (32 s at most), then layers on it |

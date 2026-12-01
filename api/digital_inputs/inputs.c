@@ -25,4 +25,5 @@ void poll_inputs(void)
 {
     poll_encoders();
     poll_buttons();
+    poll_expression_pedal();
 }
