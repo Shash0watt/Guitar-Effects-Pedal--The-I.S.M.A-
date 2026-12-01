@@ -1,11 +1,11 @@
 // Tuner: the note big in the middle, a row of cents segments under it, the
-// six strings along the bottom. Opened by holding the footswitch (or from the
-// menu). Port of the prototype's screens/tuner.js.
+// six strings along the bottom. Opened from the menu.
+// Port of the prototype's screens/tuner.js.
 //
 // Controls:
 //   Knob 1 turn: reference pitch (A = 430-450 Hz)
 //   Knob 4 press: exit the tuner
-//   Footswitch tap or hold: exit the tuner
+//   Any footswitch: exit the tuner
 //
 // Redraw budget: every 50 ms only small things change (two meter segments,
 // the Hz and cents numbers, sometimes a flat/sharp arrow). The big note letter
@@ -189,7 +189,7 @@ void screen_tuner_draw(void)
     draw_cents_meter();
     draw_readout();
     draw_string_guide();
-    gfx_text("TAP OR HOLD THE FOOTSWITCH TO EXIT", 240, 272,
+    gfx_text("TAP A FOOTSWITCH TO EXIT", 240, 272,
              TEXT_STYLE(font_small, COLOR_MUTED, .align = ALIGN_CENTER, .baseline = BASELINE_MIDDLE, .letter_spacing = 1));
 
     char reference[16];

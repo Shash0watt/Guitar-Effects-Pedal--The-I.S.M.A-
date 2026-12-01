@@ -91,7 +91,7 @@ static int clamped_cursor(void) {
 static void move_cursor_to(int index) {
     pb.cursor.board = index;
     pb.cursor.board = clamped_cursor();
-    if (pb.cursor.board < pb.board_count) pb_select_pedal(pb.cursor.board);   // footswitch acts on it too
+    if (pb.cursor.board < pb.board_count) pb_select_pedal(pb.cursor.board);
 }
 
 static text_style_t small_right_style(rgb_t color) {
@@ -177,9 +177,8 @@ static void draw_params(const slot_t *slot) {
         char value_with_unit[40];
         if (unit && unit[0]) snprintf(value_with_unit, sizeof value_with_unit, "%s %s", value, unit);
         else snprintf(value_with_unit, sizeof value_with_unit, "%s", value);
-        rgb_t color = pb_value_is_synced(slot, i) ? COLOR_GREEN : COLOR_CREAM;   // green: following the tempo
         gfx_text(value_with_unit, x + PARAM_CELL_WIDTH, y,
-                 TEXT_STYLE(font_small, color, .align = ALIGN_RIGHT, .baseline = BASELINE_TOP));
+                 TEXT_STYLE(font_small, COLOR_CREAM, .align = ALIGN_RIGHT, .baseline = BASELINE_TOP));
     }
 }
 

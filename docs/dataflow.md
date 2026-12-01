@@ -54,7 +54,7 @@ hands the audio side finished numbers.
 flowchart LR
     encoders["Encoders<br/>turn and press"] --> clicks["Input interrupt, every 1 ms<br/>clicks counted"]
     clicks --> poll["ui_poll()<br/>every 1 ms"]
-    buttons["BUTTON1, BUTTON2,<br/>footswitch"] --> poll
+    buttons["BUTTON2,<br/>4 footswitches"] --> poll
     poll --> board["api/pedalboard<br/>the screen's state"]
     board --> apply["pedal_apply_board()<br/>chain + targets"]
     apply -. "smoothed over ~50 ms" .-> effect["The chain of pedals<br/>in the audio interrupt"]
@@ -84,7 +84,8 @@ whole chain.
 | `api/digital_inputs` | Encoders and buttons |
 | `api/pedal` | Runs the pedalboard's chain on the audio |
 | `api/effects` | The effects themselves: plain math, no hardware access |
-| `api/pedalboard` | What the player set: presets, the chain of pedals, tempo, tuner, settings (plain C, no hardware) |
+| `api/pedalboard` | What the player set: presets, the chain of pedals, tuner, settings (plain C, no hardware) |
+| `api/storage` | Keeps the presets and settings on the SD card: two files written in turn, so a power cut can't lose them |
 | `api/ui` | The screen: input events, the screens, the drawing engine (`gfx.c`) |
 | `api/tuner` | Pitch detection for the tuner |
 

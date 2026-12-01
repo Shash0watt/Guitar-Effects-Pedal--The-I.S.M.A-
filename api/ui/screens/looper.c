@@ -9,6 +9,10 @@
 //   Knob 4 turn:  loop volume
 //   Knob 4 press: back to the menu
 //
+//   Footswitch 2: the same as knob 1
+//   Footswitch 3: the same as knob 2
+//   Footswitches 1 and 4: pedals 1 and 4, as on every screen
+//
 // The presses that set the loop's length or start a layer are handled in the
 // input interrupt while the looper runs (main_helpers.c), so they are on time.
 // The rest come here.

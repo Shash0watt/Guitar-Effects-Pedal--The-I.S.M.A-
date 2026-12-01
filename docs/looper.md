@@ -12,14 +12,12 @@ Format the card as FAT32 (32 GB or smaller) and put it in X401 before power-on.
 
 | Control | Does |
 |---|---|
-| P0.14 button, no loop yet | Starts recording one; press again to end it. 1 s at least; it ends by itself at 32 s |
-| P0.14 button, with a loop | Adds a layer; press again to end it. If the loop is stopped, this also starts it |
-| P0.13 button | Plays or stops the loop. Pressed during a recording, it ends the recording and plays it without a gap |
-| P0.13 button, held for 1 s | Erases the loop |
+| P0.14 footswitch, no loop yet | Starts recording one; press again to end it. 1 s at least; it ends by itself at 32 s |
+| P0.14 footswitch, with a loop | Adds a layer; press again to end it. If the loop is stopped, this also starts it |
+| P0.13 footswitch | Plays or stops the loop. Pressed during a recording, it ends the recording and plays it without a gap |
 
-BUTTON1 and BUTTON2 on the kit belong to the screen (tap tempo, next pedal /
-home), so the looper uses two footswitches on the header. Each must send 3.3 V
-while pressed and GND otherwise.
+These two footswitches work the looper **only while the Looper screen is open**.
+On every other screen they turn pedals 2 and 3 on and off.
 
 The Looper screen (in the menu) shows the state, the time and the place in the
 loop, and works the looper without footswitches:
@@ -30,7 +28,7 @@ loop, and works the looper without footswitches:
 | Knob 2 press | The same as P0.13: play or stop; while recording, ends it and plays |
 | Knob 3 press, twice within 3 s | Erases the loop |
 | Knob 4 turn | Loop volume |
-| Knob 4 press | Back to the menu
+| Knob 4 press | Back to the menu |
 
 LED1 is solid while recording the loop or a layer, and flashes at the start of
 every pass while playing. The debug UART prints every change.

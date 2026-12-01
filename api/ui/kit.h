@@ -116,7 +116,6 @@ void kit_draw_dial(float cx, float cy, float fraction, rgb_t pointer_color, floa
 // === Small helpers ===
 uint32_t kit_now(void);                                  // pb.time_ms
 bool kit_recently_turned(int knob, uint32_t within_ms);  // the prototype's recentlyTurned (default 1500)
-bool kit_beat_lit(void);                                 // true for the first 90 ms of each beat
 rgb_t kit_shade(rgb_t color, float factor);              // darker (< 1) or lighter (> 1)
 bool kit_is_light(rgb_t color);
 void kit_point_at(float cx, float cy, float radius, float degrees, float *x, float *y);

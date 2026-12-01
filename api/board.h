@@ -51,11 +51,10 @@ extern "C" {
 #define ENCODER_3_DT_PIN        P0_10
 #define ENCODER_3_BUTTON_PIN    P0_11
 
-// The footswitches. Each sends 3.3 V while pressed and GND otherwise;
-// init_buttons() gives their pins pull-downs, so an unused one reads as released.
-// BUTTON_0 (FOOTSWITCH_BUTTON below): a tap turns the selected pedal on or off,
-// holding it opens the tuner. BUTTON_1 and BUTTON_2 work the looper
-// (main_helpers.c). BUTTON_3 is spare.
+// The footswitches latch: each step flips between GND and 3.3 V, and every flip is
+// one press. init_buttons() gives their pins pull-downs, so an unused one is steady.
+// Footswitches 1-4 are BUTTON_0..3: each turns its own pedal in the chain on and
+// off. On the Looper screen, 2 and 3 work the looper instead.
 #define BUTTON_0_PIN            P0_15
 #define BUTTON_1_PIN            P0_14
 #define BUTTON_2_PIN            P0_13
@@ -71,7 +70,7 @@ extern "C" {
 #define SD_DAT3_PIN             P4_1
 
 // On the Relax Kit itself.
-#define ONBOARD_BUTTON_1_PIN    P15_13  // BUTTON1: tap tempo
+#define ONBOARD_BUTTON_1_PIN    P15_13  // BUTTON1: spare
 #define ONBOARD_BUTTON_2_PIN    P15_12  // BUTTON2: next pedal / home
 #define TEST_MODE_LED_PIN       P5_9    // LED1
 #define SIGNAL_LED_PIN          P5_8    // LED2: input health / signal present
@@ -110,7 +109,7 @@ uint8_t encoder_is_pressed(int index);         // 1 while the knob is pushed in 
 bool encoder_was_pressed(int index);           // true once per press. A press is kept until it is asked for
 
 // What each button does is decided in two places: the screen's buttons
-// (BUTTON1, BUTTON2, the footswitch) in api/ui/ui.c, the looper's in the
+// (BUTTON2, the footswitches) in api/ui/ui.c, the looper's in the
 // "buttons" part of main_helpers.c. A new button is one more line in buttons[]
 // and one more here.
 enum {                    // must match buttons[] in buttons.c
@@ -121,11 +120,10 @@ enum {                    // must match buttons[] in buttons.c
 };
 void init_buttons(void);                 // call once, after init_board() and before init_audio()
 void poll_buttons(void);
-uint8_t button_is_pressed(int index);    // 1 while the button is held down (debounced)
-bool button_was_pressed(int index);      // true once per press. A press is kept until it is asked for
-#define BUTTON_HOLD_MS 1000
-bool button_was_held(int index);         // true once per hold of BUTTON_HOLD_MS (after the press)
-#define FOOTSWITCH_BUTTON BUTTON_0       // P0.15
+bool button_was_pressed(int index);      // true once per press (a footswitch: per flip). Kept until it is asked for
+#define FOOTSWITCH_COUNT 4               // footswitch 1 is BUTTON_0, 2 is BUTTON_1...
+#define LOOPER_RECORD_BUTTON BUTTON_1    // on the Looper screen: footswitch 2, P0.14
+#define LOOPER_PLAY_BUTTON   BUTTON_2    // and footswitch 3, P0.13
 
 
 // === Audio engine (api/audio) ===
@@ -188,9 +186,8 @@ void pedal_apply_board(void);       // call when pb_audio_dirty is set
 // The 480 x 320 display and the controls. ui_poll() turns encoder clicks and
 // button presses into events for the pedalboard (api/pedalboard), then redraws
 // the current screen; only the 16 x 16 tiles that changed are sent.
-//   BUTTON1 (P15.13)    tap tempo
 //   BUTTON2 (P15.12)    home: next pedal; elsewhere: back to home
-//   footswitch (P0.15)  tap: selected pedal on/off; hold: tuner
+//   footswitches 1-4    tap: pedal 1-4 on/off
 // The looper's footswitches, and its screen's urgent knob presses, are in main_helpers.c.
 
 void init_ui(void);                // call once, before init_audio(): blocks about 1 s
@@ -281,6 +278,14 @@ void looper_set_level(float level);          // loop volume, 0..1
 float looper_get_length_seconds(void);       // 0 when there is no loop
 float looper_get_position(void);             // 0..1 through the recording or the loop
 float looper_get_position_seconds(void);     // the same, in seconds
+
+
+// === Saved presets and settings (api/storage) ===
+// On the SD card, in pedal/save_a.bin and save_b.bin. Main loop only: may wait
+// for the card.
+
+void init_storage(void);     // call once, after init_looper() has opened the card: loads them
+void poll_storage(void);     // call every 1 ms: saves what changed
 
 
 // === I2S (api/i2s) ===

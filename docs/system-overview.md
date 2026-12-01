@@ -112,13 +112,13 @@ values:
 | Effect | Changes the sample: boost makes it louder, overdrive distorts it. Bypassed, the sample passes through untouched |
 | DAC | Turns the number back into a voltage |
 | Encoders | Four knobs, each 0.0 to 1.0 in 40 clicks. `api/pedal` decides what they control: boost uses knob 0 for gain; overdrive uses knob 0 for drive, knob 1 for tone and knob 2 for level. Each effect remembers where its knobs were left |
-| BUTTON1 | Tap tempo |
+| BUTTON1 | Nothing (spare) |
 | BUTTON2 | On the home screen, selects the next pedal on the board; on any other screen, goes back to home |
-| Footswitch (BUTTON_0, P0.15) | Tap: turns the selected pedal on or off (or steps to the next preset, in Settings). Hold 0.6 s: tuner |
+| Footswitches 1-4 (P0.15, P0.14, P0.13, P0.12) | Each turns its own pedal in the chain on or off. The first can step through presets instead (Settings) |
 | Screen | 480 x 320 HX8357-D on USIC2 ch0 (SCK P3.9, MOSI P3.8, MISO P3.7, CS P3.10, D/C P1.11), SPI at 36 MHz. The Pedalboard UI: home (the chain and the selected pedal's dials), menu (knob 1 press), presets, pedalboard editor, tuner, looper, settings, system. The pedal's state is `api/pedalboard`, the screens `api/ui/screens`, the drawing engine `api/ui/gfx.c`, the driver `api/display`. Designed first in `ui-prototype/pedalboard` |
 | Tuner | YIN pitch detection on the dry input (`api/tuner`), every 50 ms while the tuner is open |
-| P0.14 button | Starts and ends recording a loop (32 s at most), then layers on it |
-| P0.13 button | Plays or stops the loop; held, erases it. P0.12 is read but unused |
+| P0.14 on the Looper screen | Starts and ends recording a loop (32 s at most), then layers on it |
+| P0.13 on the Looper screen | Plays or stops the loop |
 | LED1 | Shows what the looper is doing ([Looper](looper.md)), otherwise the test mode: slow blink = normal, fast blink = tone, solid = silence |
 | LED2 | Blinks fast if the input bias is wrong; otherwise lights when there is output signal |
 | Debug UART | Carries `printf` text to the laptop through the board's USB debugger |

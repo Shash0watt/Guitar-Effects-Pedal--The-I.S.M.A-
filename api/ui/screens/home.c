@@ -1,5 +1,5 @@
 // Home: the screen you play from. Port of ui-prototype/pedalboard/screens/home.js.
-//   header      preset number and name (amber "EDITED" when changed), tempo with a beat lamp
+//   header      preset number and name (amber "EDITED" when changed)
 //   board       the whole chain as stompboxes; LEDs show which pedals are on, a
 //               jumper carries the signal over the ones that are off, and the
 //               amber caret marks the selected pedal
@@ -11,9 +11,7 @@
 //   Knob 1 press: open the menu
 //   Knob 4 press: next page of parameters (pedals with more than 4, like DELAY and REVERB)
 //   BUTTON2: select the next pedal on the board
-//   Footswitch tap: turn the selected pedal on or off (or next preset, see Settings)
-//   Footswitch hold: tuner
-//   BUTTON1: tap tempo
+//   Footswitches 1-4 tap: turn pedals 1-4 on or off (the first: or next preset, see Settings)
 
 #include <stdio.h>
 
@@ -68,21 +66,10 @@ static void draw_test_signal_badge(void)
 {
     if (pb.system.test_signal == TEST_SIGNAL_OFF) return;
     const char *text = pb.system.test_signal == TEST_SIGNAL_MUTE ? "OUTPUT MUTED" : "TEST TONE 1 kHz";
-    gfx_round_rect(236, 6, 128, 20, 4, COLOR_WARNING_BG);
-    gfx_text(text, 300, 17,
+    gfx_round_rect(336, 6, 128, 20, 4, COLOR_WARNING_BG);
+    gfx_text(text, 400, 17,
              TEXT_STYLE(font_small, COLOR_WARNING_TEXT, .align = ALIGN_CENTER, .baseline = BASELINE_MIDDLE,
                         .letter_spacing = 1));
-}
-
-// Tempo, with a lamp to its left that flashes on every beat.
-static void draw_tempo_with_beat_lamp(void)
-{
-    char bpm_text[16];
-    snprintf(bpm_text, sizeof bpm_text, "%d BPM", pb.tempo.bpm);
-    float bpm_width = gfx_text(bpm_text, 464, 17,
-                               TEXT_STYLE(font_mid, COLOR_LABEL, .align = ALIGN_RIGHT, .baseline = BASELINE_MIDDLE,
-                                          .letter_spacing = 1));
-    gfx_circle(464 - bpm_width - 10, 17, 5, kit_beat_lit() ? COLOR_AMBER : COLOR_DIM);
 }
 
 static void draw_home_header(void)
@@ -90,7 +77,6 @@ static void draw_home_header(void)
     gfx_rect(0, 0, GFX_WIDTH, 32, COLOR_BACKGROUND);
     draw_preset_box_and_name();
     draw_test_signal_badge();
-    draw_tempo_with_beat_lamp();
     kit_draw_toast();
 }
 
@@ -204,17 +190,10 @@ static void draw_parameter_dial(const slot_t *slot, int knob)
     }
     // The parameter being turned lights amber so you can see what you changed.
     bool turning = kit_recently_turned(knob, TURN_HIGHLIGHT_MS);
-    bool synced = pb_value_is_synced(slot, param_index);
     gfx_text(param->label, center_x, LABEL_TOP, dial_label_style(turning ? COLOR_AMBER : COLOR_LABEL));
     kit_draw_dial(center_x, DIAL_Y, pb_value_fraction(slot, param_index), turning ? COLOR_AMBER : COLOR_CREAM,
                   DIAL_RADIUS);
     draw_dial_value(slot, param_index, param, center_x);
-    // A synced time follows the tempo: say so beside the dial.
-    if (synced) {
-        gfx_text("SYNC", center_x + 36, DIAL_Y - 22,
-                 TEXT_STYLE(font_small, COLOR_AMBER, .align = ALIGN_CENTER, .baseline = BASELINE_MIDDLE,
-                            .letter_spacing = 1));
-    }
 }
 
 static void draw_dials(void)

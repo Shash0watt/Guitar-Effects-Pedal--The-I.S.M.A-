@@ -37,7 +37,7 @@
 // One line per setting, short enough to fit the 448 px help line.
 static const char *const SETTING_HELP[SETTING_COUNT] = {
     [SETTING_BRIGHTNESS]   = "Screen backlight. Lower it on dark stages, raise it in daylight.",
-    [SETTING_FOOTSWITCH]   = "STOMP: toggles the selected pedal. PRESET: steps to the next preset.",
+    [SETTING_FOOTSWITCH]   = "Footswitch 1. STOMP: toggles pedal 1. PRESET: steps to the next preset.",
     [SETTING_BYPASS]       = "TRUE: a relay joins in and out. BUFFERED: keeps treble on long cables.",
     [SETTING_INPUT_TRIM]   = "Matches your pickups: up for single coils, down for hot humbuckers.",
     [SETTING_OUTPUT_LEVEL] = "Master level to the amp, after every pedal. 0 dB is unity.",

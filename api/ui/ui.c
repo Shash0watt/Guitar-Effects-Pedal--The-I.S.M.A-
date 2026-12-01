@@ -3,11 +3,11 @@
 //
 // Everything here runs from the main loop, once per millisecond:
 //   1. encoder clicks -> TURN events, knob presses -> PRESS events
-//   2. BUTTON1, BUTTON2 and the footswitch (tap, or held 0.6 s) -> their events
+//   2. BUTTON2 and the footswitches -> their events
 //   3. if the pedalboard changed anything the audio uses, apply it
 //   4. every 50 ms: the tuner's pitch reading, and the CPU load
-//   5. a new frame after any event, and at least every 50 ms (meters, beat
-//      lamp, toasts). gfx sends only the tiles that changed, so an idle frame
+//   5. a new frame after any event, and at least every 50 ms (meters,
+//      toasts). gfx sends only the tiles that changed, so an idle frame
 //      costs nothing on the display bus.
 // Drawing a frame blocks the loop for up to ~80 ms on a change of screen. The
 // encoders and buttons don't notice: they are read in the input interrupt
@@ -26,16 +26,8 @@
 #define TUNER_INTERVAL_MS       50u
 #define CPU_LOAD_INTERVAL_MS    500u
 #define DISPLAY_CHECK_MS        1000u   // how often to make sure the display is still awake
-#define SETTLE_MS               20u     // a button press must hold this long to count
-#define FOOTSWITCH_HOLD_MS      600u    // held this long: tuner
 #define TUNER_HOLD_MS           400u    // keep showing the last pitch through short gaps
 #define METER_RANGE_DB          48.0f   // the meters show the top 48 dB
-
-// A switch read every millisecond, with contact bounce filtered out.
-typedef struct {
-    bool is_down;           // settled state
-    uint8_t settle_ms;      // how long the raw reading has disagreed with it
-} debounced_switch_t;
 
 static uint32_t now_ms;
 static uint32_t last_frame_ms;
@@ -52,11 +44,6 @@ static bool events_this_millisecond;
 volatile uint32_t dbg_ui_frame_us;          // the last frame
 volatile uint32_t dbg_ui_slowest_frame_us;  // the slowest since start-up (a change of screen)
 
-static debounced_switch_t tap_tempo_button;
-static debounced_switch_t button2;
-static debounced_switch_t footswitch;
-static uint32_t footswitch_down_since;
-static bool footswitch_hold_sent;
 
 
 // ============================================================================
@@ -83,18 +70,7 @@ static void send_event(pb_event_type_t type, int knob, int dir)
     events_this_millisecond = true;
 }
 
-// Returns +1 on the millisecond a press settles down, -1 when it settles up, 0 otherwise.
-static int settle(debounced_switch_t *button, bool reads_down)
-{
-    if (reads_down == button->is_down) {
-        button->settle_ms = 0;
-        return 0;
-    }
-    if (++button->settle_ms < SETTLE_MS) { return 0; }
-    button->is_down = reads_down;
-    button->settle_ms = 0;
-    return reads_down ? 1 : -1;
-}
+bool ui_looper_screen_is_open(void) { return pb.screen == SCREEN_LOOPER; }
 
 static void read_encoders(void)
 {
@@ -106,26 +82,24 @@ static void read_encoders(void)
     }
 }
 
-// A tap counts on release, so a hold can become the tuner instead.
-static void read_footswitch(void)
+// The looper's footswitches, on its screen, are handled in main_helpers.c.
+static bool is_for_the_looper(int button)
 {
-    const int change = settle(&footswitch, button_is_pressed(FOOTSWITCH_BUTTON) != 0);
-    if (change > 0) {
-        footswitch_down_since = now_ms;
-        footswitch_hold_sent = false;
+    return ui_looper_screen_is_open() && (button == LOOPER_RECORD_BUTTON || button == LOOPER_PLAY_BUTTON);
+}
+
+static void read_footswitches(void)
+{
+    for (int index = 0; index < FOOTSWITCH_COUNT; index++) {
+        const int button = BUTTON_0 + index;
+        if (!is_for_the_looper(button) && button_was_pressed(button)) { send_event(PB_EVENT_FOOTSWITCH, index, 0); }
     }
-    if (footswitch.is_down && !footswitch_hold_sent && now_ms - footswitch_down_since >= FOOTSWITCH_HOLD_MS) {
-        footswitch_hold_sent = true;
-        send_event(PB_EVENT_FOOTSWITCH_HOLD, 0, 0);
-    }
-    if (change < 0 && !footswitch_hold_sent) { send_event(PB_EVENT_FOOTSWITCH, 0, 0); }
 }
 
 static void read_buttons(void)
 {
-    if (settle(&tap_tempo_button, button_is_pressed(BUTTON_ONBOARD_1) != 0) > 0) { send_event(PB_EVENT_BUTTON1, 0, 0); }
-    if (settle(&button2, button_is_pressed(BUTTON_ONBOARD_2) != 0) > 0) { send_event(PB_EVENT_BUTTON2, 0, 0); }
-    read_footswitch();
+    if (button_was_pressed(BUTTON_ONBOARD_2)) { send_event(PB_EVENT_BUTTON2, 0, 0); }
+    read_footswitches();
 }
 
 
@@ -163,8 +137,6 @@ static void update_looper(void)
         pb_toast("NO USABLE SD CARD", 2000);
     }
 }
-
-bool ui_looper_screen_is_open(void) { return pb.screen == SCREEN_LOOPER; }
 
 static void update_cpu_load(void)
 {
@@ -218,8 +190,8 @@ void ui_poll(void)
     pb_set_time(now_ms);
     events_this_millisecond = false;
 
+    read_buttons();         // first: a press belongs to the screen it was made on
     read_encoders();
-    read_buttons();
     if (pb_audio_dirty) {
         pb_audio_dirty = false;
         pedal_apply_board();

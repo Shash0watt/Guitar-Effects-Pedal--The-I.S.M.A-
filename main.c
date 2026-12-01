@@ -47,20 +47,19 @@
 // card; nothing in it has a deadline. Each step is a function in main_helpers.c.
 //
 // The screen (api/ui) is the pedal's front panel; api/pedalboard holds what it
-// shows: presets, the chain of pedals, tempo, tuner, settings.
+// shows: presets, the chain of pedals, tuner, settings.
 //   encoders            what the screen says above each one
-//   BUTTON1 (P15.13)    tap tempo
 //   BUTTON2 (P15.12)    home: next pedal; elsewhere: back to home
-//   footswitch (P0.15)  tap: selected pedal on/off; hold: tuner
+//   footswitches 1-4    P0.15, P0.14, P0.13, P0.12: pedals 1-4 on/off
 //
-// The looper (api/looper) has a screen in the menu, and two footswitches:
+// The looper (api/looper) has a screen in the menu. On it, two footswitches work
+// the looper instead of their pedals:
 //   P0.14   no loop yet: start recording one; press again to end it. It ends
 //           by itself after 32 s. Saved to looper/loop.wav on the SD card
 //           with a loop: add a layer to it; press again to end the layer. If
 //           the loop is stopped, this also starts it
 //   P0.13   play the loop / stop it. While recording: end the recording and
 //           play it without a gap
-//           hold 1 s: erase the loop
 //
 // Every boot plays a 1 kHz beep for 1 s, then switches to passthrough. The
 // System screen's TEST SIGNAL plays the tone or mutes the output on demand.
@@ -99,6 +98,7 @@ int main(void)
     init_pedal();
     start_boot_beep();
     init_looper();      // may take a second; the audio is already running
+    init_storage();     // the saved presets and settings, from the card it opened
 
     freeze_monitor_start();
     for (;;)
@@ -113,6 +113,7 @@ int main(void)
         ui_poll();
         freeze_monitor_step(LOOP_STEP_LOOPER);
         poll_looper();
+        poll_storage();
         freeze_monitor_step(LOOP_STEP_STATUS);
 
         if (!status_tick_is_due()) { continue; }    // every 50 ms

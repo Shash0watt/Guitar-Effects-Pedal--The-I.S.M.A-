@@ -33,12 +33,6 @@ bool kit_recently_turned(int knob, uint32_t within_ms)
     return pb.last_turn.valid && pb.last_turn.knob == knob && kit_now() - pb.last_turn.time_ms < within_ms;
 }
 
-bool kit_beat_lit(void)
-{
-    const uint32_t beat_ms = 60000u / (uint32_t)pb.tempo.bpm;
-    return (kit_now() - pb.tempo.beat_origin) % beat_ms < 90u;
-}
-
 rgb_t kit_shade(rgb_t color, float factor)
 {
     rgb_t result = 0;

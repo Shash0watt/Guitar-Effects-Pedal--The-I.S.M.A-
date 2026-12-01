@@ -16,8 +16,6 @@
 
 static const char *const PHASER_STAGES[] = { "4", "6", "8", "12" };
 static const char *const TREMOLO_SHAPES[] = { "SINE", "TRI", "SQUARE" };
-static const char *const TREMOLO_SYNC[] = { "OFF", "1/4", "1/8", "1/8T", "1/16" };
-static const char *const DELAY_SYNC[] = { "OFF", "1/4", "1/8.", "1/8", "1/8T" };
 static const char *const REVERB_TYPES[] = { "ROOM", "HALL", "PLATE", "SPRING" };
 
 static const fx_param_t GATE_PARAMS[] = {
@@ -60,12 +58,12 @@ static const fx_param_t PHASER_PARAMS[] = {
 };
 static const fx_param_t TREM_PARAMS[] = {
     NUMBER("RATE", "Hz", 0.5f, 12, 0.1f, 4.5f, false), NUMBER("DEPTH", "%", 0, 100, 5, 60, false),
-    CHOICE("SHAPE", TREMOLO_SHAPES, 0), CHOICE("SYNC", TREMOLO_SYNC, 0),
+    CHOICE("SHAPE", TREMOLO_SHAPES, 0),
 };
 static const fx_param_t DELAY_PARAMS[] = {
     NUMBER("TIME", "ms", 20, 2000, 10, 380, false), NUMBER("FEEDBK", "%", 0, 95, 5, 35, false),
     NUMBER("MIX", "%", 0, 100, 5, 30, false), NUMBER("TONE", "", 0, 10, 0.5f, 6, false),
-    NUMBER("MOD", "%", 0, 100, 5, 10, false), CHOICE("SYNC", DELAY_SYNC, 0),
+    NUMBER("MOD", "%", 0, 100, 5, 10, false),
 };
 static const fx_param_t REVERB_PARAMS[] = {
     NUMBER("DECAY", "s", 0.2f, 10, 0.1f, 2.4f, false), NUMBER("MIX", "%", 0, 100, 5, 25, false),

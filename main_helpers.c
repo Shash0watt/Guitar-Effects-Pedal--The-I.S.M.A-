@@ -100,25 +100,30 @@ void wait_for_next_millisecond(void)
 }
 
 // --- the looper's buttons ---
-// The only place that decides which buttons work the looper. They were BUTTON2
-// and BUTTON1 on the kit; those belong to the screen now, so the looper moved
-// to the two spare header buttons. To move it again, swap the names here.
-// The "next effect" and "next test mode" buttons are gone: the screen's
-// pedalboard and its System screen do both.
-#define RECORD_BUTTON   BUTTON_1    // P0.14
-#define PLAY_BUTTON     BUTTON_2    // P0.13
-// On the Looper screen these knobs' presses do the same (api/ui/screens/looper.c).
+// Two footswitches and two knobs, on the Looper screen only: anywhere else the
+// footswitches turn pedals on and off (api/ui/ui.c), and their presses are left
+// for that.
 #define RECORD_KNOB     0
 #define PLAY_KNOB       1
 
+static bool record_footswitch_was_pressed(void)
+{
+    return ui_looper_screen_is_open() && button_was_pressed(LOOPER_RECORD_BUTTON);
+}
+
+static bool play_footswitch_was_pressed(void)
+{
+    return ui_looper_screen_is_open() && button_was_pressed(LOOPER_PLAY_BUTTON);
+}
+
 static bool record_was_pressed(void)
 {
-    return button_was_pressed(RECORD_BUTTON) || (ui_looper_screen_is_open() && encoder_was_pressed(RECORD_KNOB));
+    return record_footswitch_was_pressed() || (ui_looper_screen_is_open() && encoder_was_pressed(RECORD_KNOB));
 }
 
 static bool play_was_pressed(void)
 {
-    return button_was_pressed(PLAY_BUTTON) || (ui_looper_screen_is_open() && encoder_was_pressed(PLAY_KNOB));
+    return play_footswitch_was_pressed() || (ui_looper_screen_is_open() && encoder_was_pressed(PLAY_KNOB));
 }
 
 // The presses that have to happen on time: ending a recording, which sets the
@@ -150,11 +155,11 @@ void PendSV_Handler(void)
     handle_urgent_buttons();
 }
 
+// The knobs' presses that aren't urgent reach the looper through its screen.
 void handle_buttons(void)
 {
-    if (button_was_pressed(RECORD_BUTTON)) { looper_record_or_layer(); }
-    if (button_was_pressed(PLAY_BUTTON))   { looper_toggle_play(); }
-    if (button_was_held(PLAY_BUTTON))      { looper_clear(); }
+    if (record_footswitch_was_pressed()) { looper_record_or_layer(); }
+    if (play_footswitch_was_pressed())   { looper_toggle_play(); }
 }
 
 bool status_tick_is_due(void)

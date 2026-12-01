@@ -8,12 +8,12 @@
 
 pb_state_t pb;
 volatile bool pb_audio_dirty = true;
+bool pb_save_wanted;
 
 #define TOAST_MS            1500u
 #define RESET_ARM_MS        3000u
 #define ERASE_ARM_MS        3000u
 #define LOOPER_VOLUME_STEP  5
-#define TAP_WINDOW_MS       2500u
 #define CLIP_HOLD_MS        1000u
 
 static int clamp_int(int value, int low, int high) { return value < low ? low : value > high ? high : value; }
@@ -61,6 +61,7 @@ static float option_index(fx_type_t type, const char *label, const char *option)
 
 static slot_t *add_slot(preset_t *preset, fx_type_t type, bool on)
 {
+    if (preset->count == PB_MAX_PEDALS) { return &preset->slots[PB_MAX_PEDALS - 1]; }    // full: never write past the end
     preset->slots[preset->count] = make_slot(type, on);
     return &preset->slots[preset->count++];
 }
@@ -76,51 +77,48 @@ static void load_factory_presets(void)
     preset_t *preset;
     slot_t *slot;
 
-    preset = &pb.presets[0]; name_preset(preset, "CLEAN");
+    // No pedals: the guitar passes straight through. Saving over it is not allowed.
+    preset = &pb.presets[PB_PASSTHROUGH_PRESET]; name_preset(preset, "PASSTHROUGH");
+
+    preset = &pb.presets[1]; name_preset(preset, "CLEAN");
     add_slot(preset, FX_COMP, true);
     add_slot(preset, FX_CHORUS, false);
     slot = add_slot(preset, FX_DELAY, true); set_value(slot, "TIME", 420); set_value(slot, "MIX", 25);
     add_slot(preset, FX_REVERB, true);
 
-    preset = &pb.presets[1]; name_preset(preset, "CRUNCH");
+    preset = &pb.presets[2]; name_preset(preset, "CRUNCH");
     add_slot(preset, FX_GATE, true);
     slot = add_slot(preset, FX_DRIVE, true); set_value(slot, "DRIVE", 24);
     add_slot(preset, FX_EQ, true);
-    add_slot(preset, FX_DELAY, false);
     slot = add_slot(preset, FX_REVERB, true); set_value(slot, "DECAY", 1.6f);
 
-    preset = &pb.presets[2]; name_preset(preset, "LEAD");
-    add_slot(preset, FX_GATE, true);
+    preset = &pb.presets[3]; name_preset(preset, "LEAD");
     slot = add_slot(preset, FX_COMP, true); set_value(slot, "SUSTAIN", 6);
     slot = add_slot(preset, FX_DIST, true); set_value(slot, "GAIN", 8);
-    slot = add_slot(preset, FX_EQ, true); set_value(slot, "MID", 4);
-    slot = add_slot(preset, FX_DELAY, true); set_value(slot, "SYNC", option_index(FX_DELAY, "SYNC", "1/8.")); set_value(slot, "FEEDBK", 40);
+    slot = add_slot(preset, FX_DELAY, true); set_value(slot, "TIME", 380); set_value(slot, "FEEDBK", 40);
     add_slot(preset, FX_REVERB, true);
 
-    preset = &pb.presets[3]; name_preset(preset, "AMBIENT");
+    preset = &pb.presets[4]; name_preset(preset, "AMBIENT");
     add_slot(preset, FX_COMP, true);
     add_slot(preset, FX_CHORUS, true);
-    add_slot(preset, FX_TREM, false);
     slot = add_slot(preset, FX_DELAY, true); set_value(slot, "TIME", 650); set_value(slot, "FEEDBK", 60); set_value(slot, "MIX", 45); set_value(slot, "MOD", 30);
     slot = add_slot(preset, FX_REVERB, true); set_value(slot, "DECAY", 7.5f); set_value(slot, "MIX", 45); set_value(slot, "TYPE", option_index(FX_REVERB, "TYPE", "HALL"));
 
-    preset = &pb.presets[4]; name_preset(preset, "FUZZ");
+    preset = &pb.presets[5]; name_preset(preset, "FUZZ");
     add_slot(preset, FX_FUZZ, true);
     add_slot(preset, FX_PHASER, true);
     add_slot(preset, FX_DELAY, false);
     add_slot(preset, FX_REVERB, true);
 
-    preset = &pb.presets[5]; name_preset(preset, "SURF");
-    slot = add_slot(preset, FX_TREM, true); set_value(slot, "SYNC", option_index(FX_TREM, "SYNC", "1/8"));
+    preset = &pb.presets[6]; name_preset(preset, "SURF");
+    slot = add_slot(preset, FX_TREM, true); set_value(slot, "RATE", 4);
     slot = add_slot(preset, FX_REVERB, true); set_value(slot, "TYPE", option_index(FX_REVERB, "TYPE", "SPRING")); set_value(slot, "DECAY", 3); set_value(slot, "MIX", 40);
 
-    preset = &pb.presets[6]; name_preset(preset, "FUNK");
+    preset = &pb.presets[7]; name_preset(preset, "FUNK");
     slot = add_slot(preset, FX_COMP, true); set_value(slot, "ATTACK", 4);
     add_slot(preset, FX_FLANGE, false);
     add_slot(preset, FX_BOOST, false);
     slot = add_slot(preset, FX_DELAY, false); set_value(slot, "TIME", 120);
-
-    preset = &pb.presets[7]; name_preset(preset, "INIT");
 }
 
 static void load_factory_settings(void)
@@ -164,9 +162,6 @@ static void mark_edited(void)
 // Start-up and time
 // ============================================================================
 
-// INIT is the empty preset: no pedals, so the guitar passes straight through.
-#define POWER_ON_PRESET 7
-
 void pb_init(void)
 {
     memset(&pb, 0, sizeof(pb));
@@ -174,17 +169,15 @@ void pb_init(void)
     load_factory_settings();
     pb.screen = SCREEN_HOME;
     pb.tuner_return = SCREEN_HOME;
-    pb.cursor.presets = POWER_ON_PRESET;
-    pb.tempo.bpm = 120;
-    pb.tempo.last_tap = (uint32_t)-1000000;     // long ago: no tap lamp at start-up
+    pb.cursor.presets = PB_PASSTHROUGH_PRESET;
     pb.tuner.reference = 440;
     snprintf(pb.tuner.note, sizeof(pb.tuner.note), "A");
     pb.tuner.octave = 2;
     pb.tuner.string = 1;
     pb.looper.volume_percent = 100;
-    pb.preset_index = POWER_ON_PRESET;
-    memcpy(pb.board, pb.presets[POWER_ON_PRESET].slots, sizeof(pb.board));
-    pb.board_count = pb.presets[POWER_ON_PRESET].count;
+    pb.preset_index = PB_PASSTHROUGH_PRESET;
+    memcpy(pb.board, pb.presets[PB_PASSTHROUGH_PRESET].slots, sizeof(pb.board));
+    pb.board_count = pb.presets[PB_PASSTHROUGH_PRESET].count;
     pb_audio_dirty = true;
 }
 
@@ -229,8 +222,13 @@ void pb_next_preset(void) { pb_load_preset((pb.preset_index + 1) % PB_PRESET_COU
 void pb_save_preset(int index)
 {
     index = clamp_int(index, 0, PB_PRESET_COUNT - 1);
+    if (index == PB_PASSTHROUGH_PRESET) {
+        pb_toast("PASSTHROUGH CAN'T BE CHANGED", TOAST_MS);
+        return;
+    }
     char name[PB_NAME_LENGTH];
-    snprintf(name, sizeof(name), "%s", pb.presets[pb.preset_index].name);   // the loaded preset's name goes with it
+    if (pb.preset_index == PB_PASSTHROUGH_PRESET) { snprintf(name, sizeof(name), "USER %u", (uint8_t)(index + 1)); }
+    else { snprintf(name, sizeof(name), "%s", pb.presets[pb.preset_index].name); }   // the loaded preset's name goes with it
     preset_t *preset = &pb.presets[index];
     memset(preset, 0, sizeof(*preset));
     snprintf(preset->name, sizeof(preset->name), "%s", name);
@@ -238,9 +236,42 @@ void pb_save_preset(int index)
     preset->count = (uint8_t)pb.board_count;
     pb.preset_index = index;
     pb.edited = false;
+    pb_save_wanted = true;
     char text[40];
     snprintf(text, sizeof(text), "SAVED TO %02d", index + 1);
     pb_toast(text, TOAST_MS);
+}
+
+
+// ============================================================================
+// What is kept on the SD card
+// ============================================================================
+
+void pb_get_saved(pb_saved_t *saved)
+{
+    memcpy(saved->presets, pb.presets, sizeof(saved->presets));
+    memcpy(saved->settings, pb.settings, sizeof(saved->settings));
+    saved->tuner_reference = pb.tuner.reference;
+    saved->looper_volume_percent = pb.looper.volume_percent;
+    saved->preset_index = pb.preset_index;
+}
+
+// load_last_preset: go back to the preset that was in use (at power-on).
+// Otherwise the board being played stays as it is.
+void pb_restore(const pb_saved_t *saved, bool load_last_preset)
+{
+    for (int index = 0; index < PB_PRESET_COUNT; index++) {
+        if (index != PB_PASSTHROUGH_PRESET) { pb.presets[index] = saved->presets[index]; }
+    }
+    memcpy(pb.settings, saved->settings, sizeof(pb.settings));
+    pb.tuner.reference = saved->tuner_reference;
+    pb.looper.volume_percent = saved->looper_volume_percent;
+    if (load_last_preset) {
+        pb_load_preset(saved->preset_index);
+        pb.cursor.presets = pb.preset_index;
+    } else {
+        mark_edited();      // the loaded preset may be a different one now
+    }
 }
 
 
@@ -273,40 +304,6 @@ void pb_next_page(void)
     pb.page = (pb.page + 1) % pb_pages(&pb.board[pb.selected]);
 }
 
-// Which parameter of an effect follows the tempo, and its SYNC choice.
-typedef struct { int param; int sync_param; } sync_link_t;
-static bool sync_link(int type, sync_link_t *link)
-{
-    if (type == FX_DELAY) { link->param = 0; link->sync_param = 5; return true; }
-    if (type == FX_TREM)  { link->param = 0; link->sync_param = 3; return true; }
-    return false;
-}
-
-// Delay: beats per repeat. Tremolo: pulses per beat. By option text.
-static float sync_factor(int type, const char *option)
-{
-    static const struct { const char *option; float delay_beats; float tremolo_pulses; } FACTORS[] = {
-        { "1/4", 1.0f, 1.0f }, { "1/8.", 0.75f, 0.0f }, { "1/8", 0.5f, 2.0f }, { "1/8T", 1.0f / 3.0f, 3.0f }, { "1/16", 0.0f, 4.0f },
-    };
-    for (size_t index = 0; index < sizeof(FACTORS) / sizeof(FACTORS[0]); index++) {
-        if (strcmp(FACTORS[index].option, option) == 0) { return type == FX_DELAY ? FACTORS[index].delay_beats : FACTORS[index].tremolo_pulses; }
-    }
-    return 0.0f;
-}
-
-float pb_synced_value(const slot_t *slot, int param_index)
-{
-    sync_link_t link;
-    if (!slot || !sync_link(slot->type, &link) || link.param != param_index) { return -1.0f; }
-    const fx_param_t *sync = &FX_LIBRARY[slot->type].params[link.sync_param];
-    const char *option = sync->options[(int)slot->values[link.sync_param]];
-    if (strcmp(option, "OFF") == 0) { return -1.0f; }
-    const float beat_ms = 60000.0f / (float)pb.tempo.bpm;
-    const float factor = sync_factor(slot->type, option);
-    if (slot->type == FX_DELAY) { return roundf(beat_ms * factor); }
-    return roundf(1000.0f / beat_ms * factor * 10.0f) / 10.0f;
-}
-
 bool pb_change_param(int slot_index, int param_index, int dir)
 {
     if (slot_index < 0 || slot_index >= pb.board_count) { return false; }
@@ -316,14 +313,6 @@ bool pb_change_param(int slot_index, int param_index, int dir)
     if (param->options) {
         slot->values[param_index] = (float)clamp_int((int)slot->values[param_index] + dir, 0, param->option_count - 1);
     } else {
-        // Turning a tempo-synced time takes it off sync, starting from where it was.
-        const float synced = pb_synced_value(slot, param_index);
-        if (synced >= 0.0f) {
-            sync_link_t link;
-            sync_link(slot->type, &link);
-            slot->values[param_index] = clamp_float(synced, param->minimum, param->maximum);
-            slot->values[link.sync_param] = 0;
-        }
         const float next = roundf((slot->values[param_index] + (float)dir * param->step) / param->step) * param->step;
         slot->values[param_index] = clamp_float(roundf(next * 1000.0f) / 1000.0f, param->minimum, param->maximum);
     }
@@ -366,36 +355,6 @@ int pb_move_pedal(int slot_index, int dir)
 
 
 // ============================================================================
-// Tempo
-// ============================================================================
-
-void pb_tap(void)
-{
-    const uint32_t t = now();
-    // Keep the taps of the last 2.5 s, at most 4.
-    int kept = 0;
-    uint32_t taps[4];
-    for (int index = 0; index < pb.tempo.tap_count; index++) {
-        if (t - pb.tempo.taps[index] < TAP_WINDOW_MS) { taps[kept++] = pb.tempo.taps[index]; }
-    }
-    if (kept == 4) { memmove(taps, taps + 1, sizeof(uint32_t) * 3); kept = 3; }
-    taps[kept++] = t;
-    memcpy(pb.tempo.taps, taps, sizeof(taps));
-    pb.tempo.tap_count = kept;
-    pb.tempo.last_tap = t;
-    if (kept >= 2) {
-        const float average_ms = (float)(taps[kept - 1] - taps[0]) / (float)(kept - 1);
-        pb.tempo.bpm = clamp_int((int)lroundf(60000.0f / average_ms), 40, 240);
-        pb.tempo.beat_origin = t;
-        pb_audio_dirty = true;
-        char text[40];
-        snprintf(text, sizeof(text), "TAP  %d BPM", pb.tempo.bpm);
-        pb_toast(text, 1200);
-    }
-}
-
-
-// ============================================================================
 // Tuner
 // ============================================================================
 
@@ -414,7 +373,7 @@ void pb_leave_tuner(void)
     pb_audio_dirty = true;
 }
 
-void pb_change_reference(int dir) { pb.tuner.reference = clamp_int(pb.tuner.reference + dir, 430, 450); }
+void pb_change_reference(int dir) { pb.tuner.reference = clamp_int(pb.tuner.reference + dir, TUNER_REFERENCE_MIN, TUNER_REFERENCE_MAX); }
 
 void pb_set_tuner_reading(bool signal, float hz)
 {
@@ -469,7 +428,8 @@ void pb_factory_reset(void)
         load_factory_presets();
         load_factory_settings();
         pb.system.reset_armed_until = 0;
-        pb_load_preset(0);
+        pb_load_preset(PB_PASSTHROUGH_PRESET);
+        pb_save_wanted = true;
         pb_toast("FACTORY SETTINGS RESTORED", 2000);
     } else {
         pb.system.reset_armed_until = now() + RESET_ARM_MS;
@@ -525,16 +485,10 @@ bool pb_handle_global_input(const pb_event_t *event)
     if (event->type == PB_EVENT_PRESS) { pb.last_press = (pb_moment_t){ true, event->knob, 0, now() }; }
 
     switch (event->type) {
-    case PB_EVENT_FOOTSWITCH_HOLD:
-        if (pb.screen == SCREEN_TUNER) { pb_leave_tuner(); } else { pb_open_tuner(); }
-        return true;
     case PB_EVENT_FOOTSWITCH:
         if (pb.screen == SCREEN_TUNER) { pb_leave_tuner(); return true; }
-        if ((int)pb.settings[SETTING_FOOTSWITCH] == FOOTSWITCH_PRESET) { pb_next_preset(); }
-        else { pb_toggle_pedal(pb.selected); }
-        return true;
-    case PB_EVENT_BUTTON1:
-        pb_tap();
+        if (event->knob == 0 && (int)pb.settings[SETTING_FOOTSWITCH] == FOOTSWITCH_PRESET) { pb_next_preset(); }
+        else { pb_toggle_pedal(event->knob); }
         return true;
     case PB_EVENT_BUTTON2:
         // On home it selects the next pedal (the home screen handles that).
@@ -582,8 +536,7 @@ void pb_value_text(const slot_t *slot, int param_index, char *out, size_t size)
         snprintf(out, size, "%s", param->options[clamp_int((int)slot->values[param_index], 0, param->option_count - 1)]);
         return;
     }
-    const float synced = pb_synced_value(slot, param_index);
-    format_fixed(out, size, synced >= 0.0f ? synced : slot->values[param_index], decimals_for_step(param->step), param->show_plus);
+    format_fixed(out, size, slot->values[param_index], decimals_for_step(param->step), param->show_plus);
 }
 
 const char *pb_value_unit(const slot_t *slot, int param_index)
@@ -597,12 +550,8 @@ float pb_value_fraction(const slot_t *slot, int param_index)
     const fx_param_t *param = pb_param(slot, param_index);
     if (!param) { return 0.0f; }
     if (param->options) { return param->option_count > 1 ? slot->values[param_index] / (float)(param->option_count - 1) : 0.0f; }
-    const float synced = pb_synced_value(slot, param_index);
-    const float value = synced >= 0.0f ? synced : slot->values[param_index];
-    return clamp_float((value - param->minimum) / (param->maximum - param->minimum), 0.0f, 1.0f);
+    return clamp_float((slot->values[param_index] - param->minimum) / (param->maximum - param->minimum), 0.0f, 1.0f);
 }
-
-bool pb_value_is_synced(const slot_t *slot, int param_index) { return pb_synced_value(slot, param_index) >= 0.0f; }
 
 int pb_pages(const slot_t *slot)
 {

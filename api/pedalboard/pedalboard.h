@@ -1,16 +1,16 @@
 #ifndef PEDALBOARD_H
 #define PEDALBOARD_H
 
-// The pedal as the player sees it: a chain of up to 8 effects ("pedals"),
-// each on or off with its own settings, plus presets, tempo, tuner and
+// The pedal as the player sees it: a chain of up to 4 effects ("pedals"),
+// each on or off with its own settings, plus presets, tuner and
 // settings. Plain C with no hardware access: the screens read `pb` and change
 // it only through the pb_* actions below; api/pedal applies the chain to the
 // audio.
 //
 // Controls (handled in pb_handle_global_input, the rest by each screen):
-//   footswitch tap   toggles the selected pedal (or next preset, see settings)
-//   footswitch hold  opens the tuner; tap or hold again to leave it
-//   BUTTON1          tap tempo
+//   footswitch tap   1-4: toggles pedal 1-4 (the first: or next preset, see settings)
+//                    Looper screen: 2 and 3 work the looper (main_helpers.c)
+//                    Tuner: any of them leaves it
 //   BUTTON2          home: select the next pedal; any other screen: home
 //   encoders         depend on the screen; knob 4 press is BACK outside home
 
@@ -20,10 +20,13 @@
 
 #include "../looper/looper_state.h"
 
-#define PB_MAX_PEDALS   8
+#define PB_MAX_PEDALS   4       // one for each footswitch
 #define PB_MAX_PARAMS   6
 #define PB_PRESET_COUNT 8
 #define PB_NAME_LENGTH  12
+#define PB_PASSTHROUGH_PRESET 0     // no pedals; can't be saved over
+#define TUNER_REFERENCE_MIN 430     // A4, Hz
+#define TUNER_REFERENCE_MAX 450
 
 // Colours are written 0xRRGGBB everywhere in the UI and converted to the
 // display's RGB565 when drawn.
@@ -144,14 +147,6 @@ typedef struct {
     struct { int menu, presets, board, settings, system; } cursor;   // screens may change these directly
 
     struct {
-        int bpm;
-        uint32_t taps[4];
-        int tap_count;
-        uint32_t beat_origin;       // a moment on the beat
-        uint32_t last_tap;
-    } tempo;
-
-    struct {
         int reference;              // A4 in Hz, 430..450
         char note[3];               // "E", "F#"
         int octave;
@@ -196,10 +191,8 @@ extern pb_state_t pb;
 typedef enum {
     PB_EVENT_TURN,                  // knob 0..3, dir +1 / -1
     PB_EVENT_PRESS,                 // knob 0..3
-    PB_EVENT_BUTTON1,
     PB_EVENT_BUTTON2,
-    PB_EVENT_FOOTSWITCH,
-    PB_EVENT_FOOTSWITCH_HOLD,
+    PB_EVENT_FOOTSWITCH,            // knob 0..3: which footswitch
 } pb_event_type_t;
 
 typedef struct {
@@ -214,7 +207,7 @@ bool pb_handle_global_input(const pb_event_t *event);
 
 // === Actions: the only way the state changes ===
 
-void pb_init(void);                     // factory presets, preset 02 loaded
+void pb_init(void);                     // factory presets, PASSTHROUGH loaded
 void pb_set_time(uint32_t time_ms);
 
 void pb_go(screen_id_t screen);
@@ -232,8 +225,6 @@ void pb_next_page(void);
 bool pb_change_param(int slot_index, int param_index, int dir);
 void pb_set_pedal_type(int slot_index, int type);   // FX_EMPTY removes; index == board_count appends
 int  pb_move_pedal(int slot_index, int dir);        // returns the pedal's new index
-
-void pb_tap(void);
 
 void pb_open_tuner(void);
 void pb_leave_tuner(void);
@@ -256,17 +247,29 @@ void pb_set_tuner_reading(bool signal, float hz);
 // Set when the chain or anything the audio uses changed; the firmware clears it.
 extern volatile bool pb_audio_dirty;
 
+// === What is kept on the SD card (api/storage) ===
+
+typedef struct {
+    preset_t presets[PB_PRESET_COUNT];
+    float settings[SETTING_COUNT];
+    int tuner_reference;
+    int looper_volume_percent;
+    int preset_index;               // the preset in use
+} pb_saved_t;
+
+void pb_get_saved(pb_saved_t *saved);
+void pb_restore(const pb_saved_t *saved, bool load_last_preset);
+// Set when the player asked for a save; the firmware saves at once and clears it.
+extern bool pb_save_wanted;
+
 // === Values, for drawing ===
 
 const fx_param_t *pb_param(const slot_t *slot, int param_index);   // NULL past the last
 void pb_value_text(const slot_t *slot, int param_index, char *out, size_t size);  // "+20", "380", "HALL"
 const char *pb_value_unit(const slot_t *slot, int param_index);
 float pb_value_fraction(const slot_t *slot, int param_index);      // 0..1 for a dial
-bool pb_value_is_synced(const slot_t *slot, int param_index);      // follows the tempo
 int pb_pages(const slot_t *slot);                                   // groups of 4 parameters
 void pb_setting_text(int setting, char *out, size_t size);          // "80 %", "STOMP"
-// The real time (ms) or rate (Hz) of a tempo-synced parameter, or a negative number.
-float pb_synced_value(const slot_t *slot, int param_index);
 
 // Writes value with a fixed number of decimals ("-12.5", "+6"); no printf floats needed.
 void format_fixed(char *out, size_t size, float value, int decimals, bool show_plus);

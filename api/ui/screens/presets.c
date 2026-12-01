@@ -29,6 +29,8 @@
 #define LIST_ROW_HEIGHT   30
 #define LIST_ROW_GAP      3
 #define LIST_VISIBLE_ROWS 8
+#define NAME_LEFT         40
+#define NAME_WIDTH        122     // fits PASSTHROUGH
 
 // One square per pedal in a row's mini chain.
 #define CHAIN_SQUARE 10
@@ -62,6 +64,10 @@ static rgb_t pedal_color(const slot_t *slot) {
 
 static bool is_save_armed(void) {
     return pb.time_ms < save_armed_until && save_armed_slot == pb.cursor.presets;
+}
+
+static bool can_save_here(void) {
+    return pb.cursor.presets != PB_PASSTHROUGH_PRESET;
 }
 
 static void disarm_save(void) {
@@ -100,7 +106,7 @@ static void draw_mini_chain(const preset_t *preset, float right_edge, float cent
 
 // "LOADED", with "EDITED" under it when the working board differs from the preset.
 static void draw_loaded_tags(float center_y) {
-    const float tag_x = LIST_LEFT + 142;
+    const float tag_x = LIST_LEFT + NAME_LEFT + NAME_WIDTH + 4;
     if (pb.edited) {
         gfx_text("LOADED", tag_x, center_y - 6,
                  TEXT_STYLE(font_small, COLOR_ENGAGED, .baseline = BASELINE_MIDDLE, .letter_spacing = 1));
@@ -131,8 +137,8 @@ static void draw_preset_row(int preset_index, float row_top) {
     text_style_t name_style = TEXT_STYLE(font_title, is_cursor ? COLOR_AMBER : COLOR_CREAM,
                                          .baseline = BASELINE_MIDDLE, .letter_spacing = 0.5f);
     char name[PB_NAME_LENGTH];
-    kit_fit_text(preset->name, 96, name_style.font, name_style.letter_spacing, name, sizeof name);
-    gfx_text(name, LIST_LEFT + 40, center_y, name_style);
+    kit_fit_text(preset->name, NAME_WIDTH, name_style.font, name_style.letter_spacing, name, sizeof name);
+    gfx_text(name, LIST_LEFT + NAME_LEFT, center_y, name_style);
 
     if (is_loaded) draw_loaded_tags(center_y);
 
@@ -178,7 +184,7 @@ void screen_presets_draw(void) {
     static const soft_key_t confirm_save_key = { .press = "CONFIRM SAVE", .highlight = true };
     static const soft_key_t back_key = { .press = "BACK" };
     const soft_key_t *const keys[4] = {
-        &select_key, is_save_armed() ? &confirm_save_key : &save_key, NULL, &back_key,
+        &select_key, !can_save_here() ? NULL : is_save_armed() ? &confirm_save_key : &save_key, NULL, &back_key,
     };
     kit_draw_soft_keys(keys);
 }
@@ -187,6 +193,10 @@ void screen_presets_draw(void) {
 
 // First press arms the save for the cursor's slot; a second press within 3 s saves.
 static void press_save(void) {
+    if (!can_save_here()) {
+        pb_save_preset(pb.cursor.presets);      // says why not
+        return;
+    }
     if (is_save_armed()) {
         disarm_save();
         pb_save_preset(pb.cursor.presets);
