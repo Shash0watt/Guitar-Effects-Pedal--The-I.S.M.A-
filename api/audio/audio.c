@@ -4,6 +4,7 @@
 // Both call process_sample(), which works on samples centered on 0.
 // The looper (api/looper) taps in right after the effect.
 #include "../board.h"
+#include "../tuner/pitch.h"
 #include "cybsp.h"
 #include <math.h>
 
@@ -34,6 +35,8 @@ static volatile uint32_t sample_count;
 static volatile int64_t input_sum;                          // for audio_in_mean()
 static volatile uint32_t input_count;
 static volatile uint32_t output_peak;                       // for audio_out_peak()
+static volatile uint32_t input_peak;                        // for audio_in_peak()
+static volatile uint32_t busy_cycles;                       // for audio_cpu_load_percent()
 static volatile audio_effect_t current_effect;              // NULL = passthrough
 static volatile audio_test_mode_t test_mode = AUDIO_TEST_NONE;
 static uint32_t sine_phase_step;                            // table entries per sample, 16.16
@@ -48,8 +51,17 @@ static void fill_sine_table(void)
     }
 }
 
+// The Cortex-M4 cycle counter (DWT), for measuring the interrupt's CPU use.
+static void start_cycle_counter(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
+
 void init_audio(uint32_t sample_rate_hz)
 {
+    start_cycle_counter();
     fill_sine_table();
     // Table entries to advance per sample for a 1 kHz tone (~1.02 at 46.875 kHz).
     sine_phase_step = (uint32_t)(((uint64_t)SINE_TABLE_LENGTH * SINE_TEST_FREQUENCY_HZ << 16)
@@ -71,6 +83,7 @@ void init_audio(uint32_t sample_rate_hz)
 
 void audio_set_effect(audio_effect_t effect)     { current_effect = effect; }
 void audio_set_test_mode(audio_test_mode_t mode) { test_mode = mode; }
+audio_test_mode_t audio_test_mode(void)          { return test_mode; }
 uint32_t audio_sample_count(void)                { return sample_count; }
 
 // The two meter reads below turn interrupts off for a few cycles so the sample
@@ -90,6 +103,31 @@ uint32_t audio_out_peak(void)
     __disable_irq();
     uint32_t peak = output_peak;
     output_peak = 0;
+    __enable_irq();
+    return peak;
+}
+
+// Interrupt cycles since the last call, as a share of all the cycles that passed.
+int audio_cpu_load_percent(void)
+{
+    static uint32_t last_cycle_count;
+    const uint32_t now = DWT->CYCCNT;
+    __disable_irq();
+    const uint32_t busy = busy_cycles;
+    busy_cycles = 0;
+    __enable_irq();
+    const uint32_t elapsed = now - last_cycle_count;
+    last_cycle_count = now;
+    if (elapsed == 0) { return 0; }
+    const uint32_t percent = (uint32_t)(((uint64_t)busy * 100u + elapsed / 2u) / elapsed);
+    return percent > 100u ? 100 : (int)percent;
+}
+
+uint32_t audio_in_peak(void)
+{
+    __disable_irq();
+    uint32_t peak = input_peak;
+    input_peak = 0;
     __enable_irq();
     return peak;
 }
@@ -115,13 +153,15 @@ __STATIC_FORCEINLINE int32_t clip(int32_t sample)
     return sample;
 }
 
-// Peak = largest output distance from 0. Mean = input sum / input count.
+// Peaks = largest distance from 0. Mean = input sum / input count.
 // The sum needs 64 bits: 256 full-scale 24-bit samples already overflow 32,
 // and the main loop can be late when it is waiting for the SD card.
 __STATIC_FORCEINLINE void update_meters(int32_t input, int32_t output)
 {
     uint32_t magnitude = (uint32_t)((output < 0) ? -output : output);
     if (magnitude > output_peak) { output_peak = magnitude; }
+    uint32_t input_magnitude = (uint32_t)((input < 0) ? -input : input);
+    if (input_magnitude > input_peak) { input_peak = input_magnitude; }
     input_sum += input; input_count++;
 
     audio_in_last  = input;
@@ -143,6 +183,8 @@ __STATIC_FORCEINLINE void trigger_input_poll(void)
 // place when the test mode changes; the silence test is still silent.
 __STATIC_FORCEINLINE int32_t process_sample(int32_t input)
 {
+    const uint32_t start_cycle = DWT->CYCCNT;
+    pitch_capture_sample(input);            // the tuner listens to the dry input
     int32_t output;
     if (test_mode == AUDIO_TEST_MIDSCALE)      { output = 0; }
     else if (test_mode == AUDIO_TEST_SINE_1K)  { output = next_test_sine_sample(); }
@@ -157,6 +199,7 @@ __STATIC_FORCEINLINE int32_t process_sample(int32_t input)
 
     update_meters(input, output);
     trigger_input_poll();
+    busy_cycles += DWT->CYCCNT - start_cycle;
     return output;
 }
 

@@ -15,7 +15,7 @@ typedef struct {
     pin_t button_pin;
     uint8_t previous_state;      // last AB state (2 bits)
     int8_t  steps_since_detent;  // steps turned since the last detent: + clockwise, - counter-clockwise
-    volatile int32_t position;   // clicks up from fully down: 0..ENCODER_STEPS
+    volatile int32_t clicks;     // clicks turned since the main loop last took them: + clockwise
     volatile uint8_t is_pressed; // 1 while the button is held down
 } encoder_t;
 
@@ -51,10 +51,9 @@ static int8_t turn_direction(uint8_t previous_state, uint8_t current_state) {
 
 // Called when the knob lands back in a detent. A full click is 4 steps, but 2 is
 // enough to count it, so one missed step does not lose the click.
-// Turning past either end of 0..ENCODER_STEPS does nothing.
 static void count_click(encoder_t *encoder) {
-    if      (encoder->steps_since_detent >=  2 && encoder->position < ENCODER_STEPS) encoder->position++;
-    else if (encoder->steps_since_detent <= -2 && encoder->position > 0)             encoder->position--;
+    if      (encoder->steps_since_detent >=  2) encoder->clicks++;
+    else if (encoder->steps_since_detent <= -2) encoder->clicks--;
     encoder->steps_since_detent = 0;
 }
 
@@ -78,19 +77,15 @@ void poll_encoders(void) {
     }
 }
 
-// Knob value, 0.0 (fully down) to 1.0 (fully up).
-// The position is still counted in whole clicks (an integer never drifts);
-// only this getter turns it into the 0..1 the effects want.
-float encoder_get_knob(int index) {
-    return (float)encoders[index].position / ENCODER_STEPS;
-}
-
-// Moves a knob to the nearest click. An encoder has no end stops, so the
-// firmware can put it anywhere, e.g. back where an effect was left.
-void encoder_set_knob(int index, float knob) {
-    if (knob < 0.0f) knob = 0.0f;
-    if (knob > 1.0f) knob = 1.0f;
-    encoders[index].position = (int32_t)(knob * ENCODER_STEPS + 0.5f);
+// Clicks turned since the last call: + clockwise, - counter-clockwise. The
+// encoders are counted in the input interrupt (PendSV), so the read and the reset
+// happen with interrupts held off, or a click landing in between would be lost.
+int encoder_take_clicks(int index) {
+    __disable_irq();
+    const int32_t clicks = encoders[index].clicks;
+    encoders[index].clicks = 0;
+    __enable_irq();
+    return (int)clicks;
 }
 
 uint8_t encoder_is_pressed(int index) {

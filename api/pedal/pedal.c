@@ -1,150 +1,149 @@
-// The pedal: runs one effect from api/effects on the live audio and connects
-// the knobs to it.
+// The pedal's audio: runs the pedalboard's chain (api/pedalboard) on the live
+// sound, one sample at a time, inside the audio interrupt.
 //
-//   effect      knob 0    knob 1
-//   bypass      -         -
-//   boost       gain      -
-//   overdrive   drive     level
+//   input -> input trim -> each pedal that is on, in board order -> output level -> output
 //
-// boost_sample() and overdrive_sample() run inside the audio interrupt, once
-// per sample (46,875 times a second with I2S), so they must only do fast math: no
-// printf, no powf, nothing that waits. Everything else runs from the main
-// loop. The two sides share only the effects' knob targets, and each target is
-// a single float, so the interrupt never sees a half-written value.
+// Effects with DSP so far: CLEAN BOOST (GAIN) and OVERDRIVE (DRIVE, LEVEL).
+// The other pedals on the board pass the sound through unchanged until their
+// DSP is written; their screens and settings already work.
+//
+// The interrupt only reads `stages` and the effect states; the main loop
+// changes them in pedal_apply_board(), with interrupts held off for the few
+// cycles a change takes, so the interrupt never sees a half-changed chain.
 #include "../board.h"
 #include "../effects/fx_boost.h"
 #include "../effects/fx_overdrive.h"
-#include <stdio.h>
+#include "../pedalboard/pedalboard.h"
+#include "cybsp.h"
+#include <string.h>
 
-typedef enum {
-    EFFECT_BYPASS = 0,
-    EFFECT_BOOST,
-    EFFECT_OVERDRIVE,
-    EFFECT_COUNT
-} effect_t;
-
-static const char *const effect_names[EFFECT_COUNT] = {
-    [EFFECT_BYPASS]    = "bypass",
-    [EFFECT_BOOST]     = "boost",
-    [EFFECT_OVERDRIVE] = "overdrive",
-};
-
-// The audio engine's samples are integers, -AUDIO_FULL_SCALE..AUDIO_FULL_SCALE-1
-// (24-bit with I2S, 12-bit on-chip). The effects work in float, -1..1.
+// The audio engine's samples are integers, -AUDIO_FULL_SCALE..AUDIO_FULL_SCALE-1.
+// The effects work in float, -1..1.
 #define SAMPLE_FULL_SCALE ((float)AUDIO_FULL_SCALE)
 
-static fx_boost_t boost_state;
-static fx_overdrive_t overdrive_state;
-static effect_t current_effect = EFFECT_BYPASS;
+typedef struct {
+    int8_t type;        // fx_type_t
+    bool on;
+} stage_t;
 
-// Each effect's saved knob settings (0..1). Encoders have no end stops, so
-// switching effects moves the knobs back to where that effect left them.
-// The values here are the power-on settings.
-static float knob_values[EFFECT_COUNT][NUM_ENCODERS] = {
-    [EFFECT_BOOST]     = { 0.0f },        // gain 0 dB: sounds like bypass until turned up
-    [EFFECT_OVERDRIVE] = { 0.5f, 0.5f },  // drive +20 dB, level -10 dB: medium crunch
-};
+typedef union {
+    fx_boost_t boost;
+    fx_overdrive_t overdrive;
+} effect_state_t;
+
+static volatile int stage_count;
+static stage_t stages[PB_MAX_PEDALS];
+static effect_state_t effect_states[PB_MAX_PEDALS];
+static int8_t state_types[PB_MAX_PEDALS];       // what each state was set up for (main loop only)
+static fx_smoothed_t input_gain;
+static fx_smoothed_t output_gain;
+static int applied_test_signal = TEST_SIGNAL_OFF;
 
 
 // --- Audio interrupt side ---------------------------------------------------
 
-static inline float sample_to_float(int32_t sample)
+static void process_stage(int index, float *sample)
 {
-    return (float)sample / SAMPLE_FULL_SCALE;
+    switch (stages[index].type) {
+    case FX_BOOST: fx_boost_process(&effect_states[index].boost, sample, sample, 1); break;
+    case FX_DRIVE: fx_overdrive_process(&effect_states[index].overdrive, sample, sample, 1); break;
+    default:       break;   // no DSP yet: straight through
+    }
 }
 
-static inline int32_t float_to_sample(float value)
+static int32_t process_chain(int32_t sample)
 {
+    float value = (float)sample / SAMPLE_FULL_SCALE * fx_smoothed_next(&input_gain);
+    const int count = stage_count;
+    for (int index = 0; index < count; index++) {
+        if (stages[index].on) { process_stage(index, &value); }
+    }
+    value *= fx_smoothed_next(&output_gain);
     return (int32_t)(value * SAMPLE_FULL_SCALE);
-}
-
-// The engine hands over one sample at a time, so each effect processes a
-// block of one sample. The engine clips the result.
-static int32_t boost_sample(int32_t sample)
-{
-    float input = sample_to_float(sample);
-    float output;
-    fx_boost_process(&boost_state, &input, &output, 1);
-    return float_to_sample(output);
-}
-
-static int32_t overdrive_sample(int32_t sample)
-{
-    float input = sample_to_float(sample);
-    float output;
-    fx_overdrive_process(&overdrive_state, &input, &output, 1);
-    return float_to_sample(output);
 }
 
 
 // --- Main loop side ---------------------------------------------------------
 
-// The knob table at the top of the file, written as code.
-static void send_knob_to_effect(effect_t effect, int knob_index, float knob)
+// The dials hold real units (dB); the effects take a 0..1 knob over their range.
+static float knob_for(float value, float minimum, float maximum)
 {
-    switch (effect) {
-    case EFFECT_BOOST:
-        if (knob_index == 0) { fx_boost_set_gain(&boost_state, knob); }
-        break;
-    case EFFECT_OVERDRIVE:
-        if (knob_index == 0) { fx_overdrive_set_drive(&overdrive_state, knob); }
-        if (knob_index == 1) { fx_overdrive_set_level(&overdrive_state, knob); }
-        break;
-    default:
-        break;  // bypass has no knobs
+    return (value - minimum) / (maximum - minimum);
+}
+
+static void set_up_state(int index, int type)
+{
+    const float sample_rate = (float)AUDIO_SAMPLE_RATE_HZ;
+    if (type == FX_BOOST) { fx_boost_init(&effect_states[index].boost, sample_rate); }
+    if (type == FX_DRIVE) { fx_overdrive_init(&effect_states[index].overdrive, sample_rate); }
+    state_types[index] = (int8_t)type;
+}
+
+static void send_settings_to_effect(int index, const slot_t *slot)
+{
+    if (slot->type == FX_BOOST) {
+        fx_boost_set_gain(&effect_states[index].boost, knob_for(slot->values[0], BOOST_MIN_DB, BOOST_MAX_DB));
+    }
+    if (slot->type == FX_DRIVE) {
+        fx_overdrive_set_drive(&effect_states[index].overdrive, knob_for(slot->values[0], OVERDRIVE_DRIVE_MIN_DB, OVERDRIVE_DRIVE_MAX_DB));
+        fx_overdrive_set_level(&effect_states[index].overdrive, knob_for(slot->values[2], OVERDRIVE_LEVEL_MIN_DB, OVERDRIVE_LEVEL_MAX_DB));
     }
 }
 
-// Moves the knobs to where this effect left them.
-static void restore_saved_knobs(effect_t effect)
+static float db_to_gain(float decibels) { return fx_db_to_gain(decibels); }
+
+static bool output_is_muted(void)
 {
-    for (int knob_index = 0; knob_index < NUM_ENCODERS; knob_index++) {
-        float knob = knob_values[effect][knob_index];
-        encoder_set_knob(knob_index, knob);
-        send_knob_to_effect(effect, knob_index, knob);
-    }
+    const bool tuning = pb.screen == SCREEN_TUNER && (int)pb.settings[SETTING_TUNER_MUTE] == TUNER_MUTE_ON;
+    return tuning;
 }
 
-// Tells the audio engine which function to run on every sample.
-static void route_audio_to(effect_t effect)
+// The System screen's test signal replaces the guitar at the output. Only
+// sent when it changes, so it doesn't cut short the boot beep.
+static void apply_test_signal(void)
 {
-    switch (effect) {
-    case EFFECT_BOOST:     audio_set_effect(boost_sample);     break;
-    case EFFECT_OVERDRIVE: audio_set_effect(overdrive_sample); break;
-    default:               audio_set_effect(NULL);             break;  // straight through
-    }
+    if (pb.system.test_signal == applied_test_signal) { return; }
+    applied_test_signal = pb.system.test_signal;
+    static const audio_test_mode_t TEST_MODES[TEST_SIGNAL_COUNT] = {
+        [TEST_SIGNAL_OFF] = AUDIO_TEST_NONE, [TEST_SIGNAL_TONE] = AUDIO_TEST_SINE_1K, [TEST_SIGNAL_MUTE] = AUDIO_TEST_MIDSCALE,
+    };
+    audio_set_test_mode(TEST_MODES[applied_test_signal]);
 }
 
-static void select_effect(effect_t effect)
+void pedal_apply_board(void)
 {
-    current_effect = effect;
-    restore_saved_knobs(effect);
-    route_audio_to(effect);
-    printf("effect: %s\n", effect_names[effect]);
+    for (int index = 0; index < pb.board_count; index++) {
+        const slot_t *slot = &pb.board[index];
+        if (state_types[index] != slot->type) {
+            // A new effect in this slot: start its state fresh. Held off from the
+            // interrupt so it never runs on a half-set-up state.
+            __disable_irq();
+            stages[index].on = false;
+            set_up_state(index, slot->type);
+            stages[index].type = slot->type;
+            __enable_irq();
+        }
+        send_settings_to_effect(index, slot);
+    }
+
+    __disable_irq();
+    for (int index = 0; index < pb.board_count; index++) {
+        stages[index].type = pb.board[index].type;
+        stages[index].on = pb.board[index].on;
+    }
+    stage_count = pb.board_count;
+    __enable_irq();
+
+    input_gain.target = db_to_gain(pb.settings[SETTING_INPUT_TRIM]);
+    output_gain.target = output_is_muted() ? 0.0f : db_to_gain(pb.settings[SETTING_OUTPUT_LEVEL]);
+    apply_test_signal();
 }
 
 void init_pedal(void)
 {
-    fx_boost_init(&boost_state, (float)AUDIO_SAMPLE_RATE_HZ);
-    fx_overdrive_init(&overdrive_state, (float)AUDIO_SAMPLE_RATE_HZ);
-    select_effect(EFFECT_BYPASS);
-}
-
-void pedal_next_effect(void)
-{
-    select_effect((effect_t)((current_effect + 1) % EFFECT_COUNT));
-}
-
-// Call every 1 ms. When a knob has moved, saves the new value and sends it to
-// the current effect. Comparing floats with != is safe here: a knob only ever
-// holds whole clicks, so an unmoved knob gives exactly the same number.
-void poll_pedal(void)
-{
-    for (int knob_index = 0; knob_index < NUM_ENCODERS; knob_index++) {
-        float knob = encoder_get_knob(knob_index);
-        if (knob != knob_values[current_effect][knob_index]) {
-            knob_values[current_effect][knob_index] = knob;
-            send_knob_to_effect(current_effect, knob_index, knob);
-        }
-    }
+    memset(state_types, -1, sizeof(state_types));
+    fx_smoothed_init(&input_gain, (float)AUDIO_SAMPLE_RATE_HZ, 1.0f);
+    fx_smoothed_init(&output_gain, (float)AUDIO_SAMPLE_RATE_HZ, 1.0f);
+    pedal_apply_board();
+    audio_set_effect(process_chain);
 }

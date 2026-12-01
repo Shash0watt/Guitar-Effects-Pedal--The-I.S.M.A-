@@ -1,8 +1,5 @@
 #include "fx_boost.h"
 
-#define BOOST_MIN_DB 0.0f
-#define BOOST_MAX_DB 20.0f
-
 void fx_boost_init(fx_boost_t *state, float sample_rate)
 {
     /* x1 (0 dB): no change until the knob is set */

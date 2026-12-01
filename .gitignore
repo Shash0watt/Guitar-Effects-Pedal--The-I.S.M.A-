@@ -155,3 +155,9 @@ ehthumbs_vista.db
 # Editor/tool caches and lock files
 .cache/
 *.modus.lock
+
+# Pedal project
+# The browser prototypes of the screen (kept locally, not in the repo)
+ui-prototype/
+# Output of the old Mac test harness
+host/

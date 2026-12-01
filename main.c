@@ -38,38 +38,39 @@
 *****************************************************************************/
 
 // Guitar pedal firmware. The audio engine (api/audio) runs in an interrupt:
-// audio in -> effect -> audio out. AUDIO_USE_I2S in api/board.h picks the
-// converters: PCM1808 in / PCM5102 out over I2S (1), or the on-chip ADC on
-// P14.0 and DAC on P14.8 (0). An interrupt polls the encoders and buttons every
-// 1 ms. The loop below acts on them, moves the looper's audio to and from the
-// SD card, and every 50 ms updates the meters and LEDs. It may wait for the
+// audio in -> the pedalboard's chain of effects -> looper -> audio out.
+// AUDIO_USE_I2S in api/board.h picks the converters: PCM1808 in / PCM5102 out
+// over I2S (1), or the on-chip ADC on P14.0 and DAC on P14.8 (0). An interrupt
+// polls the encoders and buttons every 1 ms. The loop below acts on them,
+// redraws the screen, moves the looper's audio to and from the SD card, and
+// every 50 ms updates the meters and LEDs. It may wait for the screen or the
 // card; nothing in it has a deadline. Each step is a function in main_helpers.c.
 //
-// Every boot plays a 1 kHz beep for 1 s, then switches to passthrough.
+// The screen (api/ui) is the pedal's front panel; api/pedalboard holds what it
+// shows: presets, the chain of pedals, tempo, tuner, settings.
+//   encoders            what the screen says above each one
+//   BUTTON1 (P15.13)    tap tempo
+//   BUTTON2 (P15.12)    home: next pedal; elsewhere: back to home
+//   footswitch (P0.15)  tap: selected pedal on/off; hold: tuner
 //
-// Buttons on the board:
-//   BUTTON2 (P15.12)   no loop yet: start recording one; press again to end it. It
-//                      ends by itself after 32 s. Saved to looper/loop.wav on
-//                      the SD card
-//                      with a loop: add a layer to it; press again to end the
-//                      layer. If the loop is stopped, this also starts it
-//   BUTTON1 (P15.13)   play the loop / stop it. While recording: end the
-//                      recording and play it without a gap
-//                      hold 1 s: erase the loop
-// Buttons on the header:
-//   P0.15   next effect (see api/pedal/pedal.c; the encoders are its knobs)
-//   P0.14   next audio test mode: passthrough, sine, silence
-//   P0.13   start / end a layer
+// The looper (api/looper) has no screen yet; two header buttons work it:
+//   P0.14   no loop yet: start recording one; press again to end it. It ends
+//           by itself after 32 s. Saved to looper/loop.wav on the SD card
+//           with a loop: add a layer to it; press again to end the layer. If
+//           the loop is stopped, this also starts it
+//   P0.13   play the loop / stop it. While recording: end the recording and
+//           play it without a gap
+//           hold 1 s: erase the loop
+//
+// Every boot plays a 1 kHz beep for 1 s, then switches to passthrough. The
+// System screen's TEST SIGNAL plays the tone or mutes the output on demand.
 //
 // LED1 while the looper is busy:
 //   solid                recording the loop, or a layer
+//   fast blink (10 Hz)   reading the start of the loop from the card
 //   short flash          playing: at the start of every pass
-// LED1 otherwise, the test mode:
-//   passthrough   slow blink (1 Hz)   in -> effect -> out: normal playing
-//   sine          fast blink (5 Hz)   1 kHz tone: tests the output circuit alone
-//   silence       solid on            output held at mid-scale: anything you
-//                                     still hear is analog noise or hum
-//
+// LED1 otherwise, the audio test mode: slow blink (1 Hz) normal playing, fast
+// blink (5 Hz) 1 kHz tone, solid on silence.
 // LED2 shows the signal:
 //   fast blink (10 Hz)   input bias is wrong: the input averages far from 0
 //                        (on-chip path: check P14.0's 10k/10k divider and
@@ -77,8 +78,8 @@
 //   on                   signal present on the output
 //   off                  bias OK, silence
 //
-// Debugger (Live Watch): dbg_mode, dbg_in_mean (~0), dbg_out_peak,
-// audio_in_last, audio_out_last. Looper and SD card: dbg_looper_underruns,
+// Debugger (Live Watch): dbg_in_mean (~0), dbg_out_peak, audio_in_last,
+// audio_out_last, dbg_gfx_pixels_sent. Looper and SD card: dbg_looper_underruns,
 // dbg_looper_overruns (both 0), dbg_sd_worst_read_us, dbg_sd_worst_write_us.
 
 #include "api/board.h"
@@ -87,6 +88,7 @@
 int main(void)
 {
     init_board();
+    init_ui();                  // before the audio starts: it blocks for about 1 s
     init_audio(AUDIO_SAMPLE_RATE_HZ);
     init_pedal();
     start_boot_beep();
@@ -97,7 +99,7 @@ int main(void)
         wait_for_next_millisecond();
         handle_buttons();
         print_encoder_presses();
-        poll_pedal();
+        ui_poll();
         poll_looper();
 
         if (!status_tick_is_due()) { continue; }    // every 50 ms

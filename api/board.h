@@ -50,6 +50,9 @@ extern "C" {
 #define ENCODER_3_DT_PIN        P0_10
 #define ENCODER_3_BUTTON_PIN    P0_11
 
+// BUTTON_0 is the footswitch (FOOTSWITCH_BUTTON below): a tap turns the
+// selected pedal on or off, holding it opens the tuner. BUTTON_1 and BUTTON_2
+// work the looper (main_helpers.c). BUTTON_3 is spare.
 #define BUTTON_0_PIN            P0_15
 #define BUTTON_1_PIN            P0_14
 #define BUTTON_2_PIN            P0_13
@@ -65,8 +68,8 @@ extern "C" {
 #define SD_DAT3_PIN             P4_1
 
 // On the Relax Kit itself.
-#define ONBOARD_BUTTON_1_PIN    P15_13  // BUTTON1
-#define ONBOARD_BUTTON_2_PIN    P15_12  // BUTTON2
+#define ONBOARD_BUTTON_1_PIN    P15_13  // BUTTON1: tap tempo
+#define ONBOARD_BUTTON_2_PIN    P15_12  // BUTTON2: next pedal / home
 #define TEST_MODE_LED_PIN       P5_9    // LED1
 #define SIGNAL_LED_PIN          P5_8    // LED2: input health / signal present
 
@@ -95,19 +98,17 @@ static inline uint32_t read_pin(pin_t pin)
 void poll_inputs(void);             // add any new input to it
 void print_encoder_presses(void);   // call from the main loop
 
-// Each encoder is a knob that reads 0.0 (fully down) to 1.0 (fully up), like a
-// pot. The effects take their knobs in that same 0..1 form, so nothing in
-// between has to convert. (This replaced encoder_get_position() and its 0..100
-// range, which every caller had to divide by 100.)
+// The encoders have no end stops: they report clicks turned, and the screen
+// decides what a click changes (a setting, a cursor, the tempo...).
 #define NUM_ENCODERS 4    // must match encoders[] in rotary_encoder.c
-#define ENCODER_STEPS 40  // clicks from 0.0 to 1.0: two full turns of a 20-click KY-040
 void poll_encoders(void);
-float encoder_get_knob(int index);             // 0.0 .. 1.0
-void encoder_set_knob(int index, float knob);  // move a knob, e.g. to an effect's saved setting
+int encoder_take_clicks(int index);            // clicks since the last call: + clockwise
 uint8_t encoder_is_pressed(int index);         // 1 while the knob is pushed in
 
-// What each button does is decided in one place: the "buttons" part of
-// main_helpers.c. A footswitch is one more line in buttons[] and one more here.
+// What each button does is decided in two places: the screen's buttons
+// (BUTTON1, BUTTON2, the footswitch) in api/ui/ui.c, the looper's in the
+// "buttons" part of main_helpers.c. A new button is one more line in buttons[]
+// and one more here.
 enum {                    // must match buttons[] in buttons.c
     BUTTON_0, BUTTON_1, BUTTON_2, BUTTON_3,    // external, P0.15 .. P0.12
     BUTTON_ONBOARD_1,                          // BUTTON1 on the kit, P15.13
@@ -119,6 +120,7 @@ uint8_t button_is_pressed(int index);    // 1 while the button is held down (deb
 bool button_was_pressed(int index);      // true once per press. A press is kept until it is asked for
 #define BUTTON_HOLD_MS 1000
 bool button_was_held(int index);         // true once per hold of BUTTON_HOLD_MS (after the press)
+#define FOOTSWITCH_BUTTON BUTTON_0       // P0.15
 
 
 // === Audio engine (api/audio) ===
@@ -126,7 +128,7 @@ bool button_was_held(int index);         // true once per hold of BUTTON_HOLD_MS
 // It runs at the highest priority (0); every other interrupt must use a lower
 // priority (a larger number) or the audio will glitch.
 //   I2S:     the I2S receive interrupt (USIC2_0_IRQn), once per frame.
-//            The converters' clocks set the rate. SysTick is free.
+//            The converters' clocks set the rate.
 //   on-chip: SysTick.
 // Every 1 ms it also sets off PendSV, the lowest-priority interrupt, which runs
 // poll_inputs(). After the effect, the sample goes through looper_process().
@@ -158,20 +160,38 @@ typedef enum {
 void init_audio(uint32_t sample_rate_hz);          // call once, after cybsp_init()
 void audio_set_effect(audio_effect_t effect);      // NULL = straight passthrough (the default)
 void audio_set_test_mode(audio_test_mode_t mode);
+audio_test_mode_t audio_test_mode(void);
 uint32_t audio_sample_count(void);                 // samples since init (wraps around)
 
 // Meters. Reading one clears it, so each call covers the time since the last.
 uint32_t audio_out_peak(void);  // loudest output, 0..AUDIO_FULL_SCALE
+uint32_t audio_in_peak(void);   // loudest input, 0..AUDIO_FULL_SCALE
+// Share of the CPU the audio interrupt used since the last call, 0..100.
+int audio_cpu_load_percent(void);
 int32_t audio_in_mean(void);    // average input; ~0 when the input bias is right
 
 
 // === Pedal (api/pedal) ===
-// Runs one effect from api/effects on the live audio and connects the knobs to
-// it. Which knob does what is listed at the top of api/pedal/pedal.c.
+// Runs the pedalboard's chain (api/pedalboard) on the live audio. The
+// pedalboard holds what the player set; this applies it to the sound.
 
-void init_pedal(void);         // call once, after init_audio()
-void poll_pedal(void);         // call every 1 ms: sends knob changes to the effect
-void pedal_next_effect(void);  // bypass -> boost -> overdrive -> bypass ...
+void init_pedal(void);              // call once, after init_audio() and init_ui()
+void pedal_apply_board(void);       // call when pb_audio_dirty is set
+
+
+// === Screen (api/ui, drawn by api/display) ===
+// The 480 x 320 display and the controls. ui_poll() turns encoder clicks and
+// button presses into events for the pedalboard (api/pedalboard), then redraws
+// the current screen; only the 16 x 16 tiles that changed are sent.
+//   BUTTON1 (P15.13)    tap tempo
+//   BUTTON2 (P15.12)    home: next pedal; elsewhere: back to home
+//   footswitch (P0.15)  tap: selected pedal on/off; hold: tuner
+// The looper has no screen yet: its two buttons are in main_helpers.c.
+
+void init_ui(void);                // call once, before init_audio(): blocks about 1 s
+void ui_poll(void);                 // call every 1 ms, from the main loop
+// Call every 50 ms with the peaks from audio_in_peak() and audio_out_peak().
+void ui_show_levels(uint32_t input_peak, uint32_t output_peak);
 
 
 // === SD card (api/sd_card) ===

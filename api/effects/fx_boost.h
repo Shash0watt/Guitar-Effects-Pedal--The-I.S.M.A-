@@ -12,6 +12,9 @@
 
 #include "fx_common.h"
 
+#define BOOST_MIN_DB 0.0f
+#define BOOST_MAX_DB 20.0f
+
 typedef struct {
     fx_smoothed_t gain; /* multiplier applied to every sample, glides on change */
 } fx_boost_t;

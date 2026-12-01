@@ -3,7 +3,7 @@
 
 /*
  * Numbers every effect must agree on. Numbers only one effect cares about
- * (like BOOST_MAX_DB) stay in that effect's .c file.
+ * (like BOOST_MAX_DB) stay in that effect's own header.
  *
  * There is no sample rate here on purpose: each effect gets the real rate
  * passed into init() (AUDIO_SAMPLE_RATE_HZ in api/board.h).

@@ -1,10 +1,5 @@
 #include "fx_overdrive.h"
 
-#define OVERDRIVE_DRIVE_MIN_DB 0.0f
-#define OVERDRIVE_DRIVE_MAX_DB 40.0f
-#define OVERDRIVE_LEVEL_MIN_DB -20.0f
-#define OVERDRIVE_LEVEL_MAX_DB 0.0f
-
 void fx_overdrive_init(fx_overdrive_t *state, float sample_rate)
 {
     fx_smoothed_init(&state->drive_gain, sample_rate, 1.0f);

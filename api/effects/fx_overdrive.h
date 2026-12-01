@@ -15,6 +15,11 @@
 
 #include "fx_common.h"
 
+#define OVERDRIVE_DRIVE_MIN_DB 0.0f
+#define OVERDRIVE_DRIVE_MAX_DB 40.0f
+#define OVERDRIVE_LEVEL_MIN_DB -20.0f
+#define OVERDRIVE_LEVEL_MAX_DB 0.0f
+
 typedef struct {
     fx_smoothed_t drive_gain; /* multiplier before the clipper, glides on change */
     fx_smoothed_t level_gain; /* multiplier after the clipper, glides on change */

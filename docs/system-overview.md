@@ -27,11 +27,11 @@ flowchart TB
         end
 
         subgraph main_loop["Main loop: every 1 ms"]
-            poll_inputs["Read the knobs<br/>poll_inputs()"] --> poll_pedal["Send knob changes<br/>poll_pedal()"]
+            poll_inputs["Read the buttons<br/>poll_inputs()"] --> poll_pedal["Screen and controls<br/>ui_poll()"]
             status["Every 50 ms: buttons,<br/>meters and LEDs"]
         end
 
-        settings["Shared settings<br/>current effect, knob targets, test mode"]
+        settings["Shared settings<br/>the chain of pedals, their targets, test mode"]
 
         subgraph pins_out["Output pins and peripherals"]
             dac["DAC<br/>P14.8, 12-bit"]
@@ -97,9 +97,9 @@ values:
 
 | Shared value | Written by | Read by |
 |---|---|---|
-| Which effect is on | Main loop (P0.15 button) | Audio interrupt |
-| Knob targets (gain, drive, level) | Main loop (encoders, and the P0.15 button restoring an effect's saved knobs) | Audio interrupt, which glides toward them |
-| Test mode (normal, tone, silence) | Main loop (P0.14 button, and the boot beep) | Audio interrupt |
+| The chain: which pedals, in what order, which are on | Main loop (`pedal_apply_board()`, from the pedalboard) | Audio interrupt |
+| Effect targets (gain, drive, level), input trim, output level | Main loop (the encoders, through the pedalboard) | Audio interrupt, which glides toward them |
+| Test mode (normal, tone, silence) | Main loop (the boot beep, and the System screen's TEST SIGNAL) | Audio interrupt |
 | Sample count | Audio interrupt | Main loop, as its 1 ms clock |
 | Input average and output peak | Audio interrupt | Main loop, every 50 ms, for LED2 |
 
@@ -109,14 +109,16 @@ values:
 |---|---|
 | Input circuit | Lifts the audio signal to sit around 1.65 V, the middle of the ADC's range |
 | ADC | Turns the input voltage into a number, 0 to 4095 |
-| Effect | Changes the sample: boost makes it louder, overdrive distorts it, bypass leaves it alone |
+| Effect | Changes the sample: boost makes it louder, overdrive distorts it. Bypassed, the sample passes through untouched |
 | DAC | Turns the number back into a voltage |
 | Encoders | Four knobs, each 0.0 to 1.0 in 40 clicks. `api/pedal` decides what they control: boost uses knob 0 for gain; overdrive uses knob 0 for drive and knob 1 for level. Each effect remembers where its knobs were left |
-| BUTTON1 (P15.13) | Plays or stops the loop; held, erases it |
-| BUTTON2 (P15.12) | Starts and ends recording a loop (32 s at most), then layers on it |
-| P0.15 button | Steps to the next effect: bypass, boost, overdrive |
-| P0.14 button | Cycles the test mode: normal, 1 kHz test tone, silence. Effects are only heard in normal mode |
-| P0.13 button | Starts and ends a layer. P0.12 is read but unused |
+| BUTTON1 | Tap tempo |
+| BUTTON2 | On the home screen, selects the next pedal on the board; on any other screen, goes back to home |
+| Footswitch (BUTTON_0, P0.15) | Tap: turns the selected pedal on or off (or steps to the next preset, in Settings). Hold 0.6 s: tuner |
+| Screen | 480 x 320 HX8357-D on USIC2 ch0 (SCK P3.9, MOSI P3.8, MISO P3.7, CS P3.10, D/C P1.11), SPI at 36 MHz. The Pedalboard UI: home (the chain and the selected pedal's dials), menu (knob 1 press), presets, pedalboard editor, tuner, tempo, settings, system. The pedal's state is `api/pedalboard`, the screens `api/ui/screens`, the drawing engine `api/ui/gfx.c`, the driver `api/display`. Designed first in `ui-prototype/pedalboard` |
+| Tuner | YIN pitch detection on the dry input (`api/tuner`), every 50 ms while the tuner is open |
+| P0.14 button | Starts and ends recording a loop (32 s at most), then layers on it |
+| P0.13 button | Plays or stops the loop; held, erases it. P0.12 is read but unused |
 | LED1 | Shows what the looper is doing ([Looper](looper.md)), otherwise the test mode: slow blink = normal, fast blink = tone, solid = silence |
 | LED2 | Blinks fast if the input bias is wrong; otherwise lights when there is output signal |
 | Debug UART | Carries `printf` text to the laptop through the board's USB debugger |

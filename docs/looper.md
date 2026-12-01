@@ -12,11 +12,13 @@ Format the card as FAT32 (32 GB or smaller) and put it in X401 before power-on.
 
 | Control | Does |
 |---|---|
-| BUTTON2 (P15.12), no loop yet | Starts recording one; press again to end it. 1 s at least; it ends by itself at 32 s |
-| BUTTON2 (P15.12), with a loop | Adds a layer; press again to end it. If the loop is stopped, this also starts it |
-| BUTTON1 (P15.13) | Plays or stops the loop. Pressed during a recording, it ends the recording and plays it without a gap |
-| BUTTON1 (P15.13), held for 1 s | Erases the loop |
-| P0.13 button | Starts or ends a layer |
+| P0.14 button, no loop yet | Starts recording one; press again to end it. 1 s at least; it ends by itself at 32 s |
+| P0.14 button, with a loop | Adds a layer; press again to end it. If the loop is stopped, this also starts it |
+| P0.13 button | Plays or stops the loop. Pressed during a recording, it ends the recording and plays it without a gap |
+| P0.13 button, held for 1 s | Erases the loop |
+
+BUTTON1 and BUTTON2 on the kit belong to the screen (tap tempo, next pedal /
+home), so the looper uses the two header buttons.
 
 LED1 is solid while recording the loop or a layer, and flashes at the start of
 every pass while playing. The debug UART prints every change.

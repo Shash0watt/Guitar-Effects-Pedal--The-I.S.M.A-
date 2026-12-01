@@ -44,33 +44,35 @@ flowchart LR
 
 ## Controls
 
-Knobs and buttons are slow compared with audio, so they are read from the main
-loop instead of the interrupt. The main loop does the slow math (turning a knob
-value into a gain) and hands the effect a single finished number.
+Knobs and buttons are slow compared with audio, so they are handled in the
+main loop. The encoders and buttons are read in a 1 ms interrupt (PendSV, so a
+click is never missed while the screen redraws or the SD card is busy); the main loop turns the clicks and
+presses into events for the pedalboard, which changes a setting, and then
+hands the audio side finished numbers.
 
 ```mermaid
 flowchart LR
-    encoders["Encoders<br/>turn and press"] --> poll["poll_inputs()<br/>every 1 ms"]
-    poll --> knob["Knob value<br/>0.0 to 1.0"]
-    knob --> pedal["poll_pedal()<br/>sends changes on"]
-    pedal --> setter["Effect setter<br/>knob to gain"]
-    setter -. "smoothed over ~50 ms" .-> effect["Current effect<br/>in the audio interrupt"]
-
-    button2["BUTTON2"] --> next["pedal_next_effect()<br/>bypass, boost, overdrive"]
-    next --> effect
+    encoders["Encoders<br/>turn and press"] --> clicks["Input interrupt, every 1 ms<br/>clicks counted"]
+    clicks --> poll["ui_poll()<br/>every 1 ms"]
+    buttons["BUTTON1, BUTTON2,<br/>footswitch"] --> poll
+    poll --> board["api/pedalboard<br/>the screen's state"]
+    board --> apply["pedal_apply_board()<br/>chain + targets"]
+    apply -. "smoothed over ~50 ms" .-> effect["The chain of pedals<br/>in the audio interrupt"]
+    board --> screen["Redraw: only the<br/>16 x 16 tiles that changed"]
 
     classDef analog fill:#F1EFE8,stroke:#5F5E5A,color:#444441
     classDef firmware fill:#EEEDFE,stroke:#534AB7,color:#3C3489
     classDef effects fill:#FAECE7,stroke:#993C1D,color:#712B13
-    class encoders,button2 analog
-    class poll,knob,pedal,next firmware
-    class setter,effect effects
+    class encoders,buttons analog
+    class clicks,poll,board,apply,screen firmware
+    class effect effects
 ```
 
 Colors: gray = hardware, purple = firmware, coral = effects code.
 
-Each effect remembers its own knob values. Encoders have no marks or end stops,
-so switching effects moves the knobs to where that effect was left.
+The encoders have no end stops: they report clicks, and the screen decides
+what a click changes. Each pedal keeps its own settings; presets store the
+whole chain.
 
 ## Where the code lives
 
@@ -80,8 +82,11 @@ so switching effects moves the knobs to where that effect was left.
 | `api/audio` | The audio interrupt: ADC, effect, DAC, and the test modes |
 | `api/adc`, `api/dac` | The converters |
 | `api/digital_inputs` | Encoders and buttons |
-| `api/pedal` | Which effect is on, and which knob controls what |
+| `api/pedal` | Runs the pedalboard's chain on the audio |
 | `api/effects` | The effects themselves: plain math, no hardware access |
+| `api/pedalboard` | What the player set: presets, the chain of pedals, tempo, tuner, settings (plain C, no hardware) |
+| `api/ui` | The screen: input events, the screens, the drawing engine (`gfx.c`) |
+| `api/tuner` | Pitch detection for the tuner |
 
 ## Key numbers
 
