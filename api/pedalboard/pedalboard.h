@@ -18,6 +18,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../looper/looper_state.h"
+
 #define PB_MAX_PEDALS   8
 #define PB_MAX_PARAMS   6
 #define PB_PRESET_COUNT 8
@@ -77,7 +79,7 @@ typedef struct {
 
 typedef enum {
     SCREEN_HOME, SCREEN_MENU, SCREEN_PRESETS, SCREEN_BOARD,
-    SCREEN_TUNER, SCREEN_TEMPO, SCREEN_SETTINGS, SCREEN_SYSTEM,
+    SCREEN_TUNER, SCREEN_LOOPER, SCREEN_SETTINGS, SCREEN_SYSTEM,
     SCREEN_COUNT,
 } screen_id_t;
 
@@ -104,6 +106,9 @@ typedef struct {
 extern const setting_info_t SETTINGS[SETTING_COUNT];
 extern const char *const TEST_SIGNAL_NAMES[TEST_SIGNAL_COUNT];   // "OFF", "1 kHz TONE", "MUTE"
 
+// What the Looper screen can ask for. The firmware carries it out and clears it.
+typedef enum { LOOPER_ACTION_NONE, LOOPER_ACTION_RECORD_OR_LAYER, LOOPER_ACTION_TOGGLE_PLAY, LOOPER_ACTION_ERASE } looper_action_t;
+
 typedef struct { screen_id_t screen; const char *label; } menu_item_t;
 #define MENU_ITEM_COUNT 6
 extern const menu_item_t MENU_ITEMS[MENU_ITEM_COUNT];
@@ -111,9 +116,6 @@ extern const menu_item_t MENU_ITEMS[MENU_ITEM_COUNT];
 typedef struct { const char *note; int octave; float hz; } guitar_string_t;
 #define GUITAR_STRING_COUNT 6
 extern const guitar_string_t GUITAR_STRINGS[GUITAR_STRING_COUNT];   // low E to high E
-
-#define SUBDIVISION_COUNT 4
-extern const char *const SUBDIVISIONS[SUBDIVISION_COUNT];          // "1/4", "1/8.", "1/8", "1/8T"
 
 // === The state ===
 
@@ -143,7 +145,6 @@ typedef struct {
 
     struct {
         int bpm;
-        int subdivision;            // index into SUBDIVISIONS
         uint32_t taps[4];
         int tap_count;
         uint32_t beat_origin;       // a moment on the beat
@@ -167,6 +168,15 @@ typedef struct {
         uint32_t reset_armed_until;
         int cpu_load_percent;       // measured by the firmware
     } system;
+
+    struct {
+        looper_state_t state;       // this and the times: copied from the looper by the firmware
+        float position_seconds;     // through the recording or the loop
+        float loop_seconds;         // 0 = no loop
+        int volume_percent;
+        looper_action_t wanted;
+        uint32_t erase_armed_until;
+    } looper;
 
     struct {
         float in, out;              // 0..1: the top 48 dB
@@ -224,8 +234,6 @@ void pb_set_pedal_type(int slot_index, int type);   // FX_EMPTY removes; index =
 int  pb_move_pedal(int slot_index, int dir);        // returns the pedal's new index
 
 void pb_tap(void);
-void pb_change_bpm(int dir);
-void pb_change_subdivision(int dir);
 
 void pb_open_tuner(void);
 void pb_leave_tuner(void);
@@ -234,6 +242,12 @@ void pb_change_reference(int dir);
 void pb_change_setting(int setting, int dir);
 void pb_change_test_signal(int dir);
 void pb_factory_reset(void);            // first call arms it for 3 s, a second call resets
+
+void pb_looper_do(looper_action_t action);
+void pb_looper_erase(void);             // first call arms it for 3 s, a second call erases
+bool pb_looper_erase_is_armed(void);
+void pb_change_looper_volume(int dir);
+void pb_set_looper(looper_state_t state, float position_seconds, float loop_seconds);  // by the firmware
 
 // Called by the firmware every 50 ms.
 void pb_set_levels(float input_level, float output_level, bool clipped);   // levels 0..1

@@ -107,6 +107,19 @@ void wait_for_next_millisecond(void)
 // pedalboard and its System screen do both.
 #define RECORD_BUTTON   BUTTON_1    // P0.14
 #define PLAY_BUTTON     BUTTON_2    // P0.13
+// On the Looper screen these knobs' presses do the same (api/ui/screens/looper.c).
+#define RECORD_KNOB     0
+#define PLAY_KNOB       1
+
+static bool record_was_pressed(void)
+{
+    return button_was_pressed(RECORD_BUTTON) || (ui_looper_screen_is_open() && encoder_was_pressed(RECORD_KNOB));
+}
+
+static bool play_was_pressed(void)
+{
+    return button_was_pressed(PLAY_BUTTON) || (ui_looper_screen_is_open() && encoder_was_pressed(PLAY_KNOB));
+}
 
 // The presses that have to happen on time: ending a recording, which sets the
 // length of the loop, and starting or ending a layer. They can't wait for the
@@ -116,12 +129,12 @@ static void handle_urgent_buttons(void)
     switch (looper_get_state())
     {
         case LOOPER_RECORDING:
-            if (button_was_pressed(RECORD_BUTTON)) { looper_finish_recording(); }
-            if (button_was_pressed(PLAY_BUTTON))   { looper_finish_and_play(); }
+            if (record_was_pressed()) { looper_finish_recording(); }
+            if (play_was_pressed())   { looper_finish_and_play(); }
             break;
         case LOOPER_PLAYING:
         case LOOPER_OVERDUBBING:
-            if (button_was_pressed(RECORD_BUTTON)) { looper_toggle_overdub(); }
+            if (record_was_pressed()) { looper_toggle_overdub(); }
             break;
         default:
             break;

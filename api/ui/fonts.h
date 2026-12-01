@@ -29,7 +29,7 @@ typedef struct {
     uint8_t em_middle;          // baseline to the middle of the em box: what "middle" alignment uses
 } font_t;
 
-extern const font_t font_huge;   // 72 px Bold, digits, A-G, # and space: tuner note, BPM
+extern const font_t font_huge;   // 72 px Bold, digits, A-G, # and space: tuner note
 extern const font_t font_big;    // 32 px Bold: names and values
 extern const font_t font_title;  // 22 px Bold: list rows, preset name
 extern const font_t font_mid;    // 16 px Bold: labels, header

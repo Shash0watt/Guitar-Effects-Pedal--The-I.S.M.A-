@@ -13,7 +13,7 @@ void screen_menu_draw(void);      void screen_menu_input(const pb_event_t *event
 void screen_presets_draw(void);   void screen_presets_input(const pb_event_t *event);
 void screen_board_draw(void);     void screen_board_input(const pb_event_t *event);
 void screen_tuner_draw(void);     void screen_tuner_input(const pb_event_t *event);
-void screen_tempo_draw(void);     void screen_tempo_input(const pb_event_t *event);
+void screen_looper_draw(void);    void screen_looper_input(const pb_event_t *event);
 void screen_settings_draw(void);  void screen_settings_input(const pb_event_t *event);
 void screen_system_draw(void);    void screen_system_input(const pb_event_t *event);
 

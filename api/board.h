@@ -2,6 +2,7 @@
 #define BOARD_H
 
 #include "xmc_gpio.h"
+#include "looper/looper_state.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -34,9 +35,9 @@ extern "C" {
 #define I2S_DATA_IN_PIN         P3_12   // X2.2   <- PCM1808 DOUT
 #define I2S_DATA_OUT_PIN        P3_11   // X2.3   -> PCM5102 DIN
 
-// KY-040 encoders: CLK and DT are the two turn signals. Encoder and button
-// pins read low when active. Their pull-ups come from the board config
-// (Device Configurator), so a pin moved off P0 needs a pull-up set there too.
+// KY-040 encoders: CLK and DT are the two turn signals. All their pins read low
+// when active. Their pull-ups come from the board config (Device Configurator),
+// so a pin moved off P0 needs a pull-up set there too.
 #define ENCODER_0_CLK_PIN       P0_0
 #define ENCODER_0_DT_PIN        P0_1
 #define ENCODER_0_BUTTON_PIN    P0_2
@@ -50,9 +51,11 @@ extern "C" {
 #define ENCODER_3_DT_PIN        P0_10
 #define ENCODER_3_BUTTON_PIN    P0_11
 
-// BUTTON_0 is the footswitch (FOOTSWITCH_BUTTON below): a tap turns the
-// selected pedal on or off, holding it opens the tuner. BUTTON_1 and BUTTON_2
-// work the looper (main_helpers.c). BUTTON_3 is spare.
+// The footswitches. Each sends 3.3 V while pressed and GND otherwise;
+// init_buttons() gives their pins pull-downs, so an unused one reads as released.
+// BUTTON_0 (FOOTSWITCH_BUTTON below): a tap turns the selected pedal on or off,
+// holding it opens the tuner. BUTTON_1 and BUTTON_2 work the looper
+// (main_helpers.c). BUTTON_3 is spare.
 #define BUTTON_0_PIN            P0_15
 #define BUTTON_1_PIN            P0_14
 #define BUTTON_2_PIN            P0_13
@@ -99,11 +102,12 @@ void poll_inputs(void);             // add any new input to it
 void print_encoder_presses(void);   // call from the main loop
 
 // The encoders have no end stops: they report clicks turned, and the screen
-// decides what a click changes (a setting, a cursor, the tempo...).
+// decides what a click changes (a setting, a cursor...).
 #define NUM_ENCODERS 4    // must match encoders[] in rotary_encoder.c
 void poll_encoders(void);
 int encoder_take_clicks(int index);            // clicks since the last call: + clockwise
-uint8_t encoder_is_pressed(int index);         // 1 while the knob is pushed in
+uint8_t encoder_is_pressed(int index);         // 1 while the knob is pushed in (debounced)
+bool encoder_was_pressed(int index);           // true once per press. A press is kept until it is asked for
 
 // What each button does is decided in two places: the screen's buttons
 // (BUTTON1, BUTTON2, the footswitch) in api/ui/ui.c, the looper's in the
@@ -115,6 +119,7 @@ enum {                    // must match buttons[] in buttons.c
     BUTTON_ONBOARD_2,                          // BUTTON2 on the kit, P15.12
     NUM_BUTTONS
 };
+void init_buttons(void);                 // call once, after init_board() and before init_audio()
 void poll_buttons(void);
 uint8_t button_is_pressed(int index);    // 1 while the button is held down (debounced)
 bool button_was_pressed(int index);      // true once per press. A press is kept until it is asked for
@@ -186,12 +191,30 @@ void pedal_apply_board(void);       // call when pb_audio_dirty is set
 //   BUTTON1 (P15.13)    tap tempo
 //   BUTTON2 (P15.12)    home: next pedal; elsewhere: back to home
 //   footswitch (P0.15)  tap: selected pedal on/off; hold: tuner
-// The looper has no screen yet: its two buttons are in main_helpers.c.
+// The looper's footswitches, and its screen's urgent knob presses, are in main_helpers.c.
 
 void init_ui(void);                // call once, before init_audio(): blocks about 1 s
 void ui_poll(void);                 // call every 1 ms, from the main loop
+bool ui_looper_screen_is_open(void);   // may be called from the input interrupt
 // Call every 50 ms with the peaks from audio_in_peak() and audio_out_peak().
 void ui_show_levels(uint32_t input_peak, uint32_t output_peak);
+
+
+// === Freeze monitor (api/freeze_monitor) ===
+// Records where the main loop was when it stopped, or where the firmware
+// crashed, and prints it at the next start-up. While frozen, LED1 and LED2 blink
+// in turn; after a crash both are solid. Needs AUDIO_USE_I2S (it uses SysTick).
+
+typedef enum {
+    LOOP_STEP_START_UP, LOOP_STEP_WAITING, LOOP_STEP_BUTTONS,
+    LOOP_STEP_SCREEN, LOOP_STEP_LOOPER, LOOP_STEP_STATUS,
+    LOOP_STEP_COUNT
+} loop_step_t;
+
+void freeze_monitor_report(void);           // call once, after init_board(): prints the last run's freeze
+void freeze_monitor_start(void);            // call once, just before the main loop
+void freeze_monitor_loop_ran(void);         // call once per pass of the main loop
+void freeze_monitor_step(loop_step_t step); // call before each step of the main loop
 
 
 // === SD card (api/sd_card) ===
@@ -222,19 +245,7 @@ bool sd_card_sync(void);               // waits until everything written is stor
 #define LOOPER_DIR           "looper"
 #define LOOPER_FILE          "looper/loop.wav"
 #define LOOPER_OLD_FILE      "looper/old.wav"   // a loop.wav the looper didn't make
-#define LOOPER_MAX_SECONDS   32U
-#define LOOPER_MIN_SECONDS   1U
-
-typedef enum {
-    LOOPER_NO_CARD,       // no usable card. Record and play try it again
-    LOOPER_EMPTY,         // card ready, nothing recorded
-    LOOPER_STOPPED,       // has a loop
-    LOOPER_RECORDING,
-    LOOPER_LOADING,       // about to play: reading the start of the loop from the card
-    LOOPER_PLAYING,
-    LOOPER_OVERDUBBING,   // playing, and adding the live sound to the loop
-    LOOPER_STOPPING,      // the last few ms: fading out and rewinding
-} looper_state_t;
+// The states and the shortest and longest loop: api/looper/looper_state.h
 
 void init_looper(void);      // call once, after init_audio(). Opens the card; keeps the loop on it
 void poll_looper(void);      // call every 1 ms: all of the looper's card work happens here
@@ -269,6 +280,7 @@ void looper_set_level(float level);          // loop volume, 0..1
 
 float looper_get_length_seconds(void);       // 0 when there is no loop
 float looper_get_position(void);             // 0..1 through the recording or the loop
+float looper_get_position_seconds(void);     // the same, in seconds
 
 
 // === I2S (api/i2s) ===

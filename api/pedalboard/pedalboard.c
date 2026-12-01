@@ -11,6 +11,8 @@ volatile bool pb_audio_dirty = true;
 
 #define TOAST_MS            1500u
 #define RESET_ARM_MS        3000u
+#define ERASE_ARM_MS        3000u
+#define LOOPER_VOLUME_STEP  5
 #define TAP_WINDOW_MS       2500u
 #define CLIP_HOLD_MS        1000u
 
@@ -162,6 +164,9 @@ static void mark_edited(void)
 // Start-up and time
 // ============================================================================
 
+// INIT is the empty preset: no pedals, so the guitar passes straight through.
+#define POWER_ON_PRESET 7
+
 void pb_init(void)
 {
     memset(&pb, 0, sizeof(pb));
@@ -169,17 +174,17 @@ void pb_init(void)
     load_factory_settings();
     pb.screen = SCREEN_HOME;
     pb.tuner_return = SCREEN_HOME;
-    pb.cursor.presets = 1;
+    pb.cursor.presets = POWER_ON_PRESET;
     pb.tempo.bpm = 120;
-    pb.tempo.subdivision = 1;
     pb.tempo.last_tap = (uint32_t)-1000000;     // long ago: no tap lamp at start-up
     pb.tuner.reference = 440;
     snprintf(pb.tuner.note, sizeof(pb.tuner.note), "A");
     pb.tuner.octave = 2;
     pb.tuner.string = 1;
-    pb.preset_index = 1;
-    memcpy(pb.board, pb.presets[1].slots, sizeof(pb.board));
-    pb.board_count = pb.presets[1].count;
+    pb.looper.volume_percent = 100;
+    pb.preset_index = POWER_ON_PRESET;
+    memcpy(pb.board, pb.presets[POWER_ON_PRESET].slots, sizeof(pb.board));
+    pb.board_count = pb.presets[POWER_ON_PRESET].count;
     pb_audio_dirty = true;
 }
 
@@ -389,9 +394,6 @@ void pb_tap(void)
     }
 }
 
-void pb_change_bpm(int dir) { pb.tempo.bpm = clamp_int(pb.tempo.bpm + dir, 40, 240); pb_audio_dirty = true; }
-void pb_change_subdivision(int dir) { pb.tempo.subdivision = clamp_int(pb.tempo.subdivision + dir, 0, SUBDIVISION_COUNT - 1); }
-
 
 // ============================================================================
 // Tuner
@@ -472,6 +474,37 @@ void pb_factory_reset(void)
     } else {
         pb.system.reset_armed_until = now() + RESET_ARM_MS;
     }
+}
+
+// ============================================================================
+// Looper
+// ============================================================================
+
+void pb_looper_do(looper_action_t action)
+{
+    pb.looper.erase_armed_until = 0;
+    pb.looper.wanted = action;
+}
+
+bool pb_looper_erase_is_armed(void) { return now() < pb.looper.erase_armed_until; }
+
+void pb_looper_erase(void)
+{
+    if (pb.looper.loop_seconds <= 0.0f) { return; }
+    if (pb_looper_erase_is_armed()) { pb_looper_do(LOOPER_ACTION_ERASE); }
+    else                            { pb.looper.erase_armed_until = now() + ERASE_ARM_MS; }
+}
+
+void pb_change_looper_volume(int dir)
+{
+    pb.looper.volume_percent = clamp_int(pb.looper.volume_percent + dir * LOOPER_VOLUME_STEP, 0, 100);
+}
+
+void pb_set_looper(looper_state_t state, float position_seconds, float loop_seconds)
+{
+    pb.looper.state = state;
+    pb.looper.position_seconds = position_seconds;
+    pb.looper.loop_seconds = loop_seconds;
 }
 
 void pb_set_levels(float input_level, float output_level, bool clipped)

@@ -9,6 +9,9 @@
 // direction. A click is counted when the knob lands back at 11.
 #define DETENT_STATE 0x3
 
+// A knob's button has to hold a new level this long before it counts.
+#define PRESS_DEBOUNCE_MS 20
+
 // rotary encoder struct (private to this file; other files use the functions in board.h)
 typedef struct {
     pin_t pin_a, pin_b;          // A is the KY-040's CLK pin, B is its DT pin
@@ -16,7 +19,9 @@ typedef struct {
     uint8_t previous_state;      // last AB state (2 bits)
     int8_t  steps_since_detent;  // steps turned since the last detent: + clockwise, - counter-clockwise
     volatile int32_t clicks;     // clicks turned since the main loop last took them: + clockwise
+    uint8_t ms_different;        // how long the button has disagreed with is_pressed
     volatile uint8_t is_pressed; // 1 while the button is held down
+    volatile uint8_t was_pressed; // set by a press, cleared when it is asked for
 } encoder_t;
 
 // all encoders on the board
@@ -28,9 +33,17 @@ static encoder_t encoders[NUM_ENCODERS] = {
 };
 
 // Pressing the knob pulls the button pin low, so pressed reads as 0.
-// No debouncing yet.
-static uint8_t button_is_held_down(const encoder_t *encoder) {
-    return read_pin(encoder->button_pin) == 0;
+static void debounce_press(encoder_t *encoder) {
+    uint8_t reads_pressed = (read_pin(encoder->button_pin) == 0);
+    if (reads_pressed == encoder->is_pressed) {
+        encoder->ms_different = 0;
+        return;
+    }
+    if (++encoder->ms_different < PRESS_DEBOUNCE_MS) return;
+
+    encoder->ms_different = 0;
+    encoder->is_pressed = reads_pressed;
+    if (reads_pressed) encoder->was_pressed = 1;
 }
 
 static uint8_t read_state(const encoder_t *encoder) {
@@ -59,7 +72,7 @@ static void count_click(encoder_t *encoder) {
 
 static void poll_encoder(encoder_t *encoder) {
     // read the button first: it must update even when the knob has not moved
-    encoder->is_pressed = button_is_held_down(encoder);
+    debounce_press(encoder);
 
     uint8_t current_state = read_state(encoder);
     if (current_state == encoder->previous_state) return;
@@ -90,4 +103,13 @@ int encoder_take_clicks(int index) {
 
 uint8_t encoder_is_pressed(int index) {
     return encoders[index].is_pressed;
+}
+
+// Interrupts are off for a moment so a press can't land between the read and the clear.
+bool encoder_was_pressed(int index) {
+    __disable_irq();
+    const bool was_pressed = encoders[index].was_pressed;
+    encoders[index].was_pressed = 0;
+    __enable_irq();
+    return was_pressed;
 }

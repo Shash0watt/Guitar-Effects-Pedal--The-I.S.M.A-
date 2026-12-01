@@ -26,7 +26,7 @@
 #define TUNER_INTERVAL_MS       50u
 #define CPU_LOAD_INTERVAL_MS    500u
 #define DISPLAY_CHECK_MS        1000u   // how often to make sure the display is still awake
-#define SETTLE_MS               20u     // a button or knob press must hold this long to count
+#define SETTLE_MS               20u     // a button press must hold this long to count
 #define FOOTSWITCH_HOLD_MS      600u    // held this long: tuner
 #define TUNER_HOLD_MS           400u    // keep showing the last pitch through short gaps
 #define METER_RANGE_DB          48.0f   // the meters show the top 48 dB
@@ -52,7 +52,6 @@ static bool events_this_millisecond;
 volatile uint32_t dbg_ui_frame_us;          // the last frame
 volatile uint32_t dbg_ui_slowest_frame_us;  // the slowest since start-up (a change of screen)
 
-static debounced_switch_t knob_presses[NUM_ENCODERS];
 static debounced_switch_t tap_tempo_button;
 static debounced_switch_t button2;
 static debounced_switch_t footswitch;
@@ -103,7 +102,7 @@ static void read_encoders(void)
         int clicks = encoder_take_clicks(knob);
         for (; clicks > 0; clicks--) { send_event(PB_EVENT_TURN, knob, +1); }
         for (; clicks < 0; clicks++) { send_event(PB_EVENT_TURN, knob, -1); }
-        if (settle(&knob_presses[knob], encoder_is_pressed(knob) != 0) > 0) { send_event(PB_EVENT_PRESS, knob, 0); }
+        if (encoder_was_pressed(knob)) { send_event(PB_EVENT_PRESS, knob, 0); }
     }
 }
 
@@ -146,6 +145,26 @@ static void update_tuner(void)
         pb_set_tuner_reading(false, 0.0f);
     }
 }
+
+// Carries out what the Looper screen asked for, and copies the looper's state to it.
+static void update_looper(void)
+{
+    const looper_action_t wanted = pb.looper.wanted;
+    pb.looper.wanted = LOOPER_ACTION_NONE;
+    switch (wanted) {
+    case LOOPER_ACTION_RECORD_OR_LAYER: looper_record_or_layer(); break;
+    case LOOPER_ACTION_TOGGLE_PLAY:     looper_toggle_play();     break;
+    case LOOPER_ACTION_ERASE:           looper_clear();           break;
+    default: break;
+    }
+    looper_set_level((float)pb.looper.volume_percent / 100.0f);
+    pb_set_looper(looper_get_state(), looper_get_position_seconds(), looper_get_length_seconds());
+    if (wanted == LOOPER_ACTION_RECORD_OR_LAYER && pb.looper.state == LOOPER_NO_CARD) {
+        pb_toast("NO USABLE SD CARD", 2000);
+    }
+}
+
+bool ui_looper_screen_is_open(void) { return pb.screen == SCREEN_LOOPER; }
 
 static void update_cpu_load(void)
 {
@@ -205,6 +224,7 @@ void ui_poll(void)
         pb_audio_dirty = false;
         pedal_apply_board();
     }
+    update_looper();
     update_tuner();
     update_cpu_load();
     keep_display_running();

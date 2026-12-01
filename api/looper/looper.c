@@ -817,3 +817,8 @@ float looper_get_position(void)
     uint32_t length = (state == LOOPER_RECORDING) ? record_target : loop_samples;
     return length > 0 ? (float)position / (float)length : 0.0f;
 }
+
+float looper_get_position_seconds(void)
+{
+    return (float)position / (float)AUDIO_SAMPLE_RATE_HZ;
+}

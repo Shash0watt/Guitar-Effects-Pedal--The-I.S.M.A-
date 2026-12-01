@@ -17,7 +17,7 @@ static const screen_functions_t SCREENS[SCREEN_COUNT] = {
     [SCREEN_PRESETS]  = { screen_presets_draw,  screen_presets_input },
     [SCREEN_BOARD]    = { screen_board_draw,    screen_board_input },
     [SCREEN_TUNER]    = { screen_tuner_draw,    screen_tuner_input },
-    [SCREEN_TEMPO]    = { screen_tempo_draw,    screen_tempo_input },
+    [SCREEN_LOOPER]   = { screen_looper_draw,   screen_looper_input },
     [SCREEN_SETTINGS] = { screen_settings_draw, screen_settings_input },
     [SCREEN_SYSTEM]   = { screen_system_draw,   screen_system_input },
 };

@@ -1,5 +1,7 @@
 #include "hx8357_helpers.h"
 
+#include <stdbool.h>
+
 #include "cybsp.h"
 #include "hx8357.h"
 #include "xmc_gpio.h"
@@ -94,24 +96,34 @@ void use_transmit_fifo(void)
                                  XMC_USIC_CH_FIFO_SIZE_32WORDS, 1U);
 }
 
-// Waits until the last queued word has fully gone out. Once the queue and the
-// transmit buffer are empty, the last word is in the shift register and every
-// earlier word has already raised its receive flag, so clearing the flags then
-// and waiting for a new one catches exactly the last word. Interrupts are held
-// off until the flags are cleared (at most 32 words, about 15 us): if the
-// audio interrupt ran in between, the last word could finish before its flag
-// was cleared and this would wait forever.
+// Watch in the debugger: times the queue had already run dry on arrival here.
+// Each is a time the old version of this wait could have hung (see below).
+volatile uint32_t dbg_display_queue_ran_dry;
+
+// Longer than the last word takes to move through the transmit buffer and the
+// shift register (two words of 16 bits: 0.9 us at 36 MHz, 1.4 us at 24 MHz).
+#define LAST_WORD_MICROSECONDS 2U
+
+static bool nothing_is_queued(void)
+{
+    return XMC_USIC_CH_TXFIFO_IsEmpty(CYBSP_DISPLAY_SPI_HW) &&
+           !(CYBSP_DISPLAY_SPI_HW->TCSR & USIC_CH_TCSR_TDV_Msk);
+}
+
+// Waits until the last queued word has fully gone out: until nothing is queued,
+// then for as long as the last word can take.
+//
+// This used to clear the receive flags and wait for the last word to set one.
+// If an interrupt came just before that and lasted until every word had gone,
+// there was no word left to set it, and the main loop waited forever.
 void spi_wait_until_sent(void)
 {
     const uint32_t receive_flags = XMC_SPI_CH_STATUS_FLAG_RECEIVE_INDICATION |
                                    XMC_SPI_CH_STATUS_FLAG_ALTERNATIVE_RECEIVE_INDICATION;
-    __disable_irq();
-    while (!XMC_USIC_CH_TXFIFO_IsEmpty(CYBSP_DISPLAY_SPI_HW)) { }
-    while (CYBSP_DISPLAY_SPI_HW->TCSR & USIC_CH_TCSR_TDV_Msk) { }
-    XMC_SPI_CH_ClearStatusFlag(CYBSP_DISPLAY_SPI_HW, receive_flags);
-    __enable_irq();
-    while ((XMC_SPI_CH_GetStatusFlag(CYBSP_DISPLAY_SPI_HW) & receive_flags) == 0U) { }
-    XMC_SPI_CH_ClearStatusFlag(CYBSP_DISPLAY_SPI_HW, receive_flags);
+    if (nothing_is_queued()) { dbg_display_queue_ran_dry++; }
+    while (!nothing_is_queued()) { }
+    XMC_DelayUs(LAST_WORD_MICROSECONDS);
+    XMC_SPI_CH_ClearStatusFlag(CYBSP_DISPLAY_SPI_HW, receive_flags);   // spi_transfer_byte() waits on these
 }
 
 void chip_select_begin(void)

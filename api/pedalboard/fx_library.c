@@ -119,12 +119,10 @@ const char *const TEST_SIGNAL_NAMES[TEST_SIGNAL_COUNT] = { "OFF", "1 kHz TONE", 
 
 const menu_item_t MENU_ITEMS[MENU_ITEM_COUNT] = {
     { SCREEN_PRESETS, "PRESETS" }, { SCREEN_BOARD, "PEDALBOARD" }, { SCREEN_TUNER, "TUNER" },
-    { SCREEN_TEMPO, "TEMPO" }, { SCREEN_SETTINGS, "SETTINGS" }, { SCREEN_SYSTEM, "SYSTEM" },
+    { SCREEN_LOOPER, "LOOPER" }, { SCREEN_SETTINGS, "SETTINGS" }, { SCREEN_SYSTEM, "SYSTEM" },
 };
 
 const guitar_string_t GUITAR_STRINGS[GUITAR_STRING_COUNT] = {
     { "E", 2, 82.41f }, { "A", 2, 110.0f }, { "D", 3, 146.83f },
     { "G", 3, 196.0f }, { "B", 3, 246.94f }, { "E", 4, 329.63f },
 };
-
-const char *const SUBDIVISIONS[SUBDIVISION_COUNT] = { "1/4", "1/8.", "1/8", "1/8T" };

@@ -18,7 +18,19 @@ Format the card as FAT32 (32 GB or smaller) and put it in X401 before power-on.
 | P0.13 button, held for 1 s | Erases the loop |
 
 BUTTON1 and BUTTON2 on the kit belong to the screen (tap tempo, next pedal /
-home), so the looper uses the two header buttons.
+home), so the looper uses two footswitches on the header. Each must send 3.3 V
+while pressed and GND otherwise.
+
+The Looper screen (in the menu) shows the state, the time and the place in the
+loop, and works the looper without footswitches:
+
+| Knob | Does |
+|---|---|
+| Knob 1 press | The same as P0.14: record, then layers |
+| Knob 2 press | The same as P0.13: play or stop; while recording, ends it and plays |
+| Knob 3 press, twice within 3 s | Erases the loop |
+| Knob 4 turn | Loop volume |
+| Knob 4 press | Back to the menu
 
 LED1 is solid while recording the loop or a layer, and flashes at the start of
 every pass while playing. The debug UART prints every change.
@@ -65,7 +77,7 @@ polling the knobs and buttons.
 All in `api/board.h`. Call them from the main loop. The "buttons" part of
 `main_helpers.c` is the only place that connects them to buttons, so moving the
 trigger to a footswitch changes only that part and the button table. Ending a
-recording is handled in the 1 ms input interrupt, because the main loop may be
+recording, with a footswitch or a knob, is handled in the 1 ms input interrupt, because the main loop may be
 waiting for the card and the loop would come out too long.
 
 | To | Call |

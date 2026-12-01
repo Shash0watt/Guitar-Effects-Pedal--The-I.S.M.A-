@@ -1,4 +1,4 @@
-// Home menu: the six MENU_ITEMS as a 3 x 2 grid of tiles, each with a drawn
+// Home menu: the MENU_ITEMS as a 3 x 2 grid of tiles, each with a drawn
 // icon, its label and one line of live status. Knob 1 moves the amber frame and
 // opens the item; knob 4 goes home. Port of ui-prototype/pedalboard/screens/menu.js.
 //
@@ -7,7 +7,7 @@
 // edge, which keeps the change to a few hundred real pixels.
 //
 // Controls (the prototype showed these in a side panel):
-//   Knob 1 turn: move between the six items
+//   Knob 1 turn: move between the items
 //   Knob 1 press: open the selected item
 //   Knob 2, 3: nothing here
 //   Knob 4 press: back to home
@@ -22,12 +22,15 @@
 
 #define COLUMNS     3
 #define TILE_WIDTH  144
-#define TILE_HEIGHT 104
+#define ROWS        2
+#define TILE_HEIGHT 112
 #define FRAME       2           // thickness of the selection frame
+#define ICON_CENTER 57          // from the top of the tile
+#define STATUS_FROM_BOTTOM 15    // the status line's middle
 #define FRAME_INSET 3           // the frame's clipped corners
 
 static const float TILE_LEFT[COLUMNS] = { 16, 168, 320 };   // outer tiles line up with 16 px redraw bands
-static const float TILE_TOP[2] = { 40, 160 };
+static const float TILE_TOP[ROWS] = { 40, 160 };
 
 typedef struct { float x, y, width, height; } tile_box_t;
 
@@ -74,25 +77,16 @@ static void draw_tuner_icon(float center_x, float center_y, rgb_t ink)
     gfx_circle(center_x, pivot_y, 3, ink);
 }
 
-// A metronome: tapered body, hollow face, swinging arm with its weight.
-static void draw_metronome_icon(float center_x, float center_y, rgb_t ink)
+// A loop arrow around a record dot.
+static void draw_looper_icon(float center_x, float center_y, rgb_t ink)
 {
-    const float body[4][2] = {
-        { center_x - 7, center_y - 18 }, { center_x + 7, center_y - 18 },
-        { center_x + 15, center_y + 18 }, { center_x - 15, center_y + 18 },
-    };
-    const float face[4][2] = {
-        { center_x - 5, center_y - 14 }, { center_x + 5, center_y - 14 },
-        { center_x + 11, center_y + 12 }, { center_x - 11, center_y + 12 },
-    };
-    float pivot_y = center_y + 10;
-    float arm_tip_x, arm_tip_y, weight_x, weight_y;
-    gfx_polygon(body, 4, COLOR_MUTED);
-    gfx_polygon(face, 4, COLOR_PANEL);
-    kit_point_at(center_x, pivot_y, 24, 24, &arm_tip_x, &arm_tip_y);
-    gfx_line(center_x, pivot_y, arm_tip_x, arm_tip_y, 2, ink);
-    kit_point_at(center_x, pivot_y, 14, 24, &weight_x, &weight_y);
-    gfx_rect(weight_x - 3, weight_y - 2, 6, 4, ink);
+    float arrow[3][2];
+    gfx_ring(center_x, center_y, 17, 13, 30, 325, ink);
+    kit_point_at(center_x, center_y, 9, 322, &arrow[0][0], &arrow[0][1]);
+    kit_point_at(center_x, center_y, 21, 322, &arrow[1][0], &arrow[1][1]);
+    kit_point_at(center_x, center_y, 16, 358, &arrow[2][0], &arrow[2][1]);
+    gfx_polygon((const float (*)[2])arrow, 3, ink);
+    gfx_circle(center_x, center_y, 6, COLOR_LED_ON);
 }
 
 // A gear: eight teeth as thick spokes, a disc over them and a hole.
@@ -129,7 +123,7 @@ static void draw_item_icon(screen_id_t screen, float center_x, float center_y, r
     case SCREEN_PRESETS:  draw_presets_icon(center_x, center_y, ink); break;
     case SCREEN_BOARD:    draw_stompbox_icon(center_x, center_y); break;   // keeps its own colours
     case SCREEN_TUNER:    draw_tuner_icon(center_x, center_y, ink); break;
-    case SCREEN_TEMPO:    draw_metronome_icon(center_x, center_y, ink); break;
+    case SCREEN_LOOPER:   draw_looper_icon(center_x, center_y, ink); break;
     case SCREEN_SETTINGS: draw_gear_icon(center_x, center_y, ink); break;
     case SCREEN_SYSTEM:   draw_chip_icon(center_x, center_y, ink); break;
     default: break;
@@ -151,6 +145,24 @@ static int pedals_switched_on(void)
         if (pb.board[i].on) on++;
     }
     return on;
+}
+
+static item_status_t looper_status(void)
+{
+    item_status_t status = { .text = "", .color = COLOR_LABEL, .dot = false };
+    char length[12];
+    switch (pb.looper.state) {
+    case LOOPER_NO_CARD:     snprintf(status.text, sizeof status.text, "NO SD CARD"); status.color = COLOR_MUTED; break;
+    case LOOPER_EMPTY:       snprintf(status.text, sizeof status.text, "EMPTY");      status.color = COLOR_MUTED; break;
+    case LOOPER_RECORDING:   snprintf(status.text, sizeof status.text, "RECORDING");  status.color = COLOR_LED_ON; break;
+    case LOOPER_PLAYING:     snprintf(status.text, sizeof status.text, "PLAYING");    status.color = COLOR_GREEN; break;
+    case LOOPER_OVERDUBBING: snprintf(status.text, sizeof status.text, "LAYERING");   status.color = COLOR_AMBER; break;
+    default:
+        format_fixed(length, sizeof length, pb.looper.loop_seconds, 1, false);
+        snprintf(status.text, sizeof status.text, "%s s LOOP", length);
+        break;
+    }
+    return status;
 }
 
 static item_status_t item_status(screen_id_t screen)
@@ -178,9 +190,8 @@ static item_status_t item_status(screen_id_t screen)
     case SCREEN_TUNER:
         snprintf(status.text, sizeof status.text, "A = %d Hz", pb.tuner.reference);
         break;
-    case SCREEN_TEMPO:
-        snprintf(status.text, sizeof status.text, "%d BPM", pb.tempo.bpm);
-        break;
+    case SCREEN_LOOPER:
+        return looper_status();
     case SCREEN_SETTINGS: {
         const setting_info_t *footswitch = &SETTINGS[SETTING_FOOTSWITCH];
         snprintf(status.text, sizeof status.text, "FOOTSWITCH: %s",
@@ -211,10 +222,10 @@ static void draw_status_line(screen_id_t screen, tile_box_t box, float center_x)
                                            .baseline = BASELINE_MIDDLE, .letter_spacing = 0.5f);
     char fitted[sizeof status.text];
     kit_fit_text(status.text, box.width - 24, status_style.font, status_style.letter_spacing, fitted, sizeof fitted);
-    gfx_text(fitted, center_x, box.y + box.height - 14, status_style);
+    gfx_text(fitted, center_x, box.y + box.height - STATUS_FROM_BOTTOM, status_style);
     if (status.dot) {
         float text_width = gfx_measure(fitted, status_style.font, status_style.letter_spacing);
-        gfx_circle(center_x - text_width / 2 - 7, box.y + box.height - 14, 3, COLOR_AMBER);
+        gfx_circle(center_x - text_width / 2 - 7, box.y + box.height - STATUS_FROM_BOTTOM, 3, COLOR_AMBER);
     }
 }
 
@@ -245,7 +256,7 @@ static void draw_tile(int index, bool selected)
              TEXT_STYLE(font_mid, selected ? COLOR_AMBER : COLOR_CREAM, .baseline = BASELINE_TOP,
                         .letter_spacing = 1.5f));
 
-    draw_item_icon(item->screen, center_x, box.y + 52, COLOR_LABEL);
+    draw_item_icon(item->screen, center_x, box.y + ICON_CENTER, COLOR_LABEL);
     draw_status_line(item->screen, box, center_x);
 
     if (selected) draw_selection_frame(box);

@@ -53,7 +53,7 @@
 //   BUTTON2 (P15.12)    home: next pedal; elsewhere: back to home
 //   footswitch (P0.15)  tap: selected pedal on/off; hold: tuner
 //
-// The looper (api/looper) has no screen yet; two header buttons work it:
+// The looper (api/looper) has a screen in the menu, and two footswitches:
 //   P0.14   no loop yet: start recording one; press again to end it. It ends
 //           by itself after 32 s. Saved to looper/loop.wav on the SD card
 //           with a loop: add a layer to it; press again to end the layer. If
@@ -71,6 +71,10 @@
 //   short flash          playing: at the start of every pass
 // LED1 otherwise, the audio test mode: slow blink (1 Hz) normal playing, fast
 // blink (5 Hz) 1 kHz tone, solid on silence.
+// LED1 and LED2 blinking in turn: the main loop is frozen. Both solid, with no
+// sound: it crashed. Press RESET (don't unplug) and the debug UART prints where
+// (api/freeze_monitor).
+//
 // LED2 shows the signal:
 //   fast blink (10 Hz)   input bias is wrong: the input averages far from 0
 //                        (on-chip path: check P14.0's 10k/10k divider and
@@ -88,19 +92,28 @@
 int main(void)
 {
     init_board();
+    freeze_monitor_report();
+    init_buttons();
     init_ui();                  // before the audio starts: it blocks for about 1 s
     init_audio(AUDIO_SAMPLE_RATE_HZ);
     init_pedal();
     start_boot_beep();
     init_looper();      // may take a second; the audio is already running
 
+    freeze_monitor_start();
     for (;;)
     {
+        freeze_monitor_loop_ran();
+        freeze_monitor_step(LOOP_STEP_WAITING);
         wait_for_next_millisecond();
+        freeze_monitor_step(LOOP_STEP_BUTTONS);
         handle_buttons();
         print_encoder_presses();
+        freeze_monitor_step(LOOP_STEP_SCREEN);
         ui_poll();
+        freeze_monitor_step(LOOP_STEP_LOOPER);
         poll_looper();
+        freeze_monitor_step(LOOP_STEP_STATUS);
 
         if (!status_tick_is_due()) { continue; }    // every 50 ms
         end_boot_beep_when_done();

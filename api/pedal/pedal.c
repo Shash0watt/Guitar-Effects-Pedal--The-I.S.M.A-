@@ -3,7 +3,7 @@
 //
 //   input -> input trim -> each pedal that is on, in board order -> output level -> output
 //
-// Effects with DSP so far: CLEAN BOOST (GAIN) and OVERDRIVE (DRIVE, LEVEL).
+// Effects with DSP so far: CLEAN BOOST (GAIN) and OVERDRIVE (DRIVE, TONE, LEVEL).
 // The other pedals on the board pass the sound through unchanged until their
 // DSP is written; their screens and settings already work.
 //
@@ -79,6 +79,10 @@ static void set_up_state(int index, int type)
     state_types[index] = (int8_t)type;
 }
 
+// The drive pedal's TONE dial is marked 0..10 (DRIVE_PARAMS in fx_library.c).
+#define DRIVE_TONE_MIN 0.0f
+#define DRIVE_TONE_MAX 10.0f
+
 static void send_settings_to_effect(int index, const slot_t *slot)
 {
     if (slot->type == FX_BOOST) {
@@ -86,6 +90,7 @@ static void send_settings_to_effect(int index, const slot_t *slot)
     }
     if (slot->type == FX_DRIVE) {
         fx_overdrive_set_drive(&effect_states[index].overdrive, knob_for(slot->values[0], OVERDRIVE_DRIVE_MIN_DB, OVERDRIVE_DRIVE_MAX_DB));
+        fx_overdrive_set_tone(&effect_states[index].overdrive, knob_for(slot->values[1], DRIVE_TONE_MIN, DRIVE_TONE_MAX));
         fx_overdrive_set_level(&effect_states[index].overdrive, knob_for(slot->values[2], OVERDRIVE_LEVEL_MIN_DB, OVERDRIVE_LEVEL_MAX_DB));
     }
 }
