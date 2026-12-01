@@ -1,7 +1,8 @@
 // The 13 effects the pedalboard offers, their settings and factory values.
 // Same table as the prototype (ui-prototype/pedalboard/core.js LIB).
-// The audio side (api/pedal) runs the ones it has DSP for; the others pass
-// the sound through unchanged for now.
+// The audio side (api/pedal) has DSP for all of them (api/effects).
+// DELAY's TIME and REVERB's PRE-DLY stop where the effect memory does (see
+// api/pedal/pedal.c): 2 s of delay would need more RAM than the chip has left.
 #include "pedalboard.h"
 
 #define COUNT(array) ((uint8_t)(sizeof(array) / sizeof((array)[0])))
@@ -61,13 +62,13 @@ static const fx_param_t TREM_PARAMS[] = {
     CHOICE("SHAPE", TREMOLO_SHAPES, 0),
 };
 static const fx_param_t DELAY_PARAMS[] = {
-    NUMBER("TIME", "ms", 20, 2000, 10, 380, false), NUMBER("FEEDBK", "%", 0, 95, 5, 35, false),
+    NUMBER("TIME", "ms", 20, 1000, 10, 380, false), NUMBER("FEEDBK", "%", 0, 95, 5, 35, false),
     NUMBER("MIX", "%", 0, 100, 5, 30, false), NUMBER("TONE", "", 0, 10, 0.5f, 6, false),
     NUMBER("MOD", "%", 0, 100, 5, 10, false),
 };
 static const fx_param_t REVERB_PARAMS[] = {
     NUMBER("DECAY", "s", 0.2f, 10, 0.1f, 2.4f, false), NUMBER("MIX", "%", 0, 100, 5, 25, false),
-    NUMBER("TONE", "", 0, 10, 0.5f, 5, false), NUMBER("PRE-DLY", "ms", 0, 200, 5, 20, false),
+    NUMBER("TONE", "", 0, 10, 0.5f, 5, false), NUMBER("PRE-DLY", "ms", 0, 100, 5, 20, false),
     CHOICE("TYPE", REVERB_TYPES, 1),
 };
 

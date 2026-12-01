@@ -138,6 +138,9 @@ bool button_was_pressed(int index);      // true once per press (a footswitch: p
 void poll_expression_pedal(void);           // part of poll_inputs()
 bool expression_pedal_is_connected(void);
 float expression_pedal_position(void);      // 0 = foot off (up) .. 1 = fully pressed
+// The volume for the position, 1 (heel) .. 0 (toe), even in loudness along the
+// travel; 1 when unplugged. Worked out every 1 ms, so it's cheap to read.
+float expression_pedal_volume(void);
 
 
 // === Audio engine (api/audio) ===

@@ -98,4 +98,46 @@ static inline void fx_smoothed_skip_to_target(fx_smoothed_t *smoothed)
     smoothed->current = smoothed->target;
 }
 
+/* === Filters and oscillators used by several effects === */
+
+/* A one-pole low-pass's coefficient: the fraction of the gap to the input it
+ * closes each sample. Uses expf: call it when a knob changes.
+ *   state += coefficient * (input - state) */
+static inline float fx_one_pole_coefficient(float cutoff_hz, float sample_rate)
+{
+    return 1.0f - expf(-FX_TWO_PI * cutoff_hz / sample_rate);
+}
+
+/* Sweeps a frequency evenly by ratio as a 0..1 knob turns, so every click
+ * sounds like the same step. Uses powf: for knob setters only. */
+static inline float fx_knob_to_hz(float knob, float minimum_hz, float maximum_hz)
+{
+    return minimum_hz * powf(maximum_hz / minimum_hz, fx_clamp(knob, 0.0f, 1.0f));
+}
+
+/* An LFO's phase, 0..1, one cycle per wrap. step = rate_hz / sample_rate. */
+static inline float fx_phase_advance(float *phase, float step)
+{
+    float value = *phase + step;
+    if (value >= 1.0f) value -= 1.0f;
+    *phase = value;
+    return value;
+}
+
+/* sin(2 pi phase) without sinf, to within 0.1%: a parabola, then a
+ * correction. Fast enough for every sample. */
+static inline float fx_fast_sine(float phase)
+{
+    float x = 2.0f * phase - 1.0f;                 /* -1..1 */
+    float y = 4.0f * x * (1.0f - fabsf(x));        /* ~sin(pi x) */
+    y = 0.225f * (y * fabsf(y) - y) + y;
+    return -y;                                     /* sin(pi (x + 1)) = -sin(pi x) */
+}
+
+/* -1 at phase 0, +1 at phase 0.5, straight lines between. */
+static inline float fx_triangle(float phase)
+{
+    return 1.0f - 4.0f * fabsf(phase - 0.5f);
+}
+
 #endif
