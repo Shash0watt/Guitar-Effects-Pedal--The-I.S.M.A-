@@ -199,7 +199,7 @@ void screen_system_draw(void) {
 
     kit_draw_header(crumbs, 2);
     draw_info_row(0, "FIRMWARE", "0.4 DISPLAY");
-    draw_info_row(1, "AUDIO", "I2S " GLYPH_MIDDOT " 46.9 kHz " GLYPH_MIDDOT " 16-BIT");
+    draw_info_row(1, "AUDIO", "I2S " GLYPH_MIDDOT " 46.9 kHz " GLYPH_MIDDOT " 24-BIT");
     draw_info_row(2, "DISPLAY", "HX8357-D " GLYPH_MIDDOT " SPI 36 MHz");
     draw_cpu_row(3);
     draw_pedal_count_row(4);
