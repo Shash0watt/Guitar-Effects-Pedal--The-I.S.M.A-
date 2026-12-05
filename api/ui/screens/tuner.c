@@ -57,7 +57,7 @@ static rgb_t reading_color(float cents)
 
 static bool reference_recently_turned(void)
 {
-    return kit_recently_turned(0, 1500);
+    return kit_recently_turned(0, 1500) || kit_recently_turned(3, 1500);
 }
 
 static void draw_reference(void)
@@ -195,13 +195,13 @@ void screen_tuner_draw(void)
     char reference[16];
     snprintf(reference, sizeof reference, "A = %d", pb.tuner.reference);
     const soft_key_t reference_key = { .turn = reference, .highlight = reference_recently_turned() };
-    const soft_key_t exit_key = { .press = "EXIT" };
+    const soft_key_t exit_key = { .turn = reference, .press = "EXIT", .highlight = kit_recently_turned(3, 1500) };
     const soft_key_t *const keys[4] = { &reference_key, NULL, NULL, &exit_key };
     kit_draw_soft_keys(keys);
 }
 
 void screen_tuner_input(const pb_event_t *event)
 {
-    if (event->type == PB_EVENT_TURN && event->knob == 0) pb_change_reference(event->dir);
+    if (event->type == PB_EVENT_TURN && (event->knob == 0 || event->knob == 3)) pb_change_reference(event->dir);
     if (event->type == PB_EVENT_PRESS && event->knob == 3) pb_leave_tuner();
 }

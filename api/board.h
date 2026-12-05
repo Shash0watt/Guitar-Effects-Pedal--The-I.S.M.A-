@@ -80,6 +80,10 @@ extern "C" {
 #define TEST_MODE_LED_PIN       P5_9    // LED1
 #define SIGNAL_LED_PIN          P5_8    // LED2: input health / signal present
 
+// WS2812B LED strip: header X2 (P6.6).
+#define LED_DATA_PIN            P6_6
+#define LED_STRIP_COUNT         16U
+
 // printf goes out the board's debug UART (P1.5 TX, P1.4 RX, 115200 baud),
 // which the board config sets up.
 
@@ -335,6 +339,15 @@ uint16_t adc_read_expression_pedal(void);   // the same, for the pedal
 
 void init_dac(void);
 void dac_write(uint16_t code);  // 0..4095
+
+
+// === LEDs (api/leds) ===
+// Drives the WS2812B strip on `pin` (LED_DATA_PIN = P6_6). Keep `brightness`
+// low (e.g. <= 50) if powered from the XMC's 5 V pin.
+void leds_set_bar(pin_t pin, uint32_t count, uint8_t r, uint8_t g, uint8_t b);
+void leds_set_white(pin_t pin, uint32_t count, uint8_t brightness);
+void leds_show_level(pin_t pin, float fraction, uint8_t r, uint8_t g, uint8_t b);
+void leds_update_for_pedalboard(pin_t pin, uint8_t brightness);
 
 #ifdef __cplusplus
 }
