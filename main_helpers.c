@@ -11,7 +11,7 @@
 #define BOOT_BEEP_MS            1000U
 #define LOOP_FLASH_SECONDS      0.2f      // LED1 at the start of every pass of the loop
 #define STATUS_TICK_MS          50U       // LED / meter update period
-#define LED_STRIP_BRIGHTNESS    40U       // 0..255; kept <= 50 to stay safe on USB 5 V
+#define LED_STRIP_BRIGHTNESS    15U       // 0..255; kept low to avoid USB 5 V sag and PWM audio noise
 #define SIGNAL_THRESHOLD        (AUDIO_FULL_SCALE / 32)  // -30 dBFS (64 counts on the 12-bit DAC)
 // Input mean further than this from 0 means the bias is wrong. On the on-chip
 // path that's 2048 +/- 341 counts (1.65 V +/- 0.27 V). The PCM1808 removes DC

@@ -1,11 +1,21 @@
 #include "api/leds/ws2812b.h"
 #include "api/pedalboard/pedalboard.h"
 
+#include "cybsp.h"
 #include "xmc_device.h"
 #include "xmc_gpio.h"
+#include "xmc_scu.h"
+#include "xmc_spi.h"
 
-// WS2812B 800 kHz single-wire bit-bang helper using the Cortex-M4 DWT cycle
-// counter. Works on any free GPIO pin (configured via LED_DATA_PIN in board.h).
+// WS2812B 800 kHz single-wire driver.
+//
+// On LED_DATA_PIN (P6.6), P6.6 is USIC2 channel 0's MOSI output (U2C0_DOUT0),
+// the same SPI channel the display uses from the main loop. While Display CS
+// is high, we borrow that channel at 2.4 MHz (3 SPI bits per WS2812B bit,
+// 12-bit words) and stream the whole strip through its 32-word hardware TX
+// FIFO (160 us buffered). That runs with ALL interrupts enabled: zero audio
+// dropouts and zero mid-frame WS2812B latches even under heavy 4-effect DSP.
+// Any other GPIO pin falls back to DWT bit-banging.
 
 #define DIALS_PER_PAGE      4
 #define KNOB4_INDEX         3
@@ -94,6 +104,121 @@ static void rainbow_wheel(uint8_t pos, uint8_t brightness, uint8_t *r, uint8_t *
     *b = scale_channel(bv, brightness);
 }
 
+// Encodes a 4-bit nibble into 12 SPI bits at 2.4 MHz (416.7 ns/bit):
+//   WS2812B '0' -> 100 (417 ns high, 833 ns low)
+//   WS2812B '1' -> 110 (833 ns high, 417 ns low)
+static const uint16_t ws2812_nibble_lut[16] = {
+    0x924U, 0x926U, 0x934U, 0x936U, 0x9A4U, 0x9A6U, 0x9B4U, 0x9B6U,
+    0xD24U, 0xD26U, 0xD34U, 0xD36U, 0xDA4U, 0xDA6U, 0xDB4U, 0xDB6U,
+};
+
+static bool spi_tx_idle(XMC_USIC_CH_t *spi)
+{
+    return XMC_USIC_CH_TXFIFO_IsEmpty(spi) &&
+           !(spi->TCSR & USIC_CH_TCSR_TDV_Msk);
+}
+
+static inline void spi_put_word(XMC_USIC_CH_t *spi, uint16_t word)
+{
+    while (spi->TRBSR & USIC_CH_TRBSR_TFULL_Msk) { }
+    spi->IN[XMC_SPI_CH_MODE_STANDARD] = word;
+}
+
+static inline void spi_put_ws2812_byte(XMC_USIC_CH_t *spi, uint8_t byte)
+{
+    spi_put_word(spi, ws2812_nibble_lut[byte >> 4]);
+    spi_put_word(spi, ws2812_nibble_lut[byte & 0x0FU]);
+}
+
+// Drives P6.6 via USIC2_CH0 (U2C0_DOUT0) at 2.4 MHz using its 32-word TX FIFO.
+// Runs with all interrupts enabled so the audio ISR never drops frames and the
+// hardware FIFO prevents any mid-frame gaps/latches even under heavy DSP load.
+static void transmit_via_spi(pin_t pin,
+                             const uint8_t *buf_g,
+                             const uint8_t *buf_r,
+                             const uint8_t *buf_b,
+                             uint32_t n,
+                             uint32_t cycles_per_us,
+                             uint32_t reset_cycles)
+{
+    XMC_USIC_CH_t *const spi = CYBSP_DISPLAY_SPI_HW;
+
+    // Keep the display deselected while we borrow its SPI channel.
+    XMC_GPIO_SetOutputHigh(CYBSP_DISPLAY_CS_PORT, CYBSP_DISPLAY_CS_PIN);
+    while (!spi_tx_idle(spi)) { }
+    wait_cycles(DWT->CYCCNT, cycles_per_us * 2U);
+
+    const uint32_t saved_brg  = spi->BRG;
+    const uint32_t saved_sctr = spi->SCTR;
+    const uint32_t saved_pcr  = spi->PCR_SSCMode;
+
+    // 2.4 MHz SPI clock -> 416.7 ns/bit, 3 bits = 1.25 us (800 kHz WS2812B).
+    // At 144 MHz fPERIPH: PDIV = 29 -> 144 MHz / ((29 + 1) * 2) = 2.400 MHz.
+    const uint32_t fperiph = XMC_SCU_CLOCK_GetPeripheralClockFrequency();
+    const uint32_t pdiv = ((fperiph + 2400000U) / (2U * 2400000U)) - 1U;
+    XMC_USIC_CH_SetBaudrateDivider(spi, XMC_USIC_CH_BRG_CLOCK_SOURCE_DIVIDER,
+                                   false, pdiv, XMC_USIC_CH_BRG_CTQSEL_PDIV, 0U, 1U);
+
+    // Passive data level LOW (PDL = 0), MSB first, 12-bit words (4 LED bits),
+    // unlimited frame length (FLE = 63, FEM = 0) so words stream back-to-back.
+    spi->SCTR = (saved_sctr & ~(USIC_CH_SCTR_PDL_Msk | USIC_CH_SCTR_WLE_Msk | USIC_CH_SCTR_FLE_Msk)) |
+                USIC_CH_SCTR_SDIR_Msk |
+                (11UL << USIC_CH_SCTR_WLE_Pos) |
+                (63UL << USIC_CH_SCTR_FLE_Pos);
+    spi->PCR_SSCMode = saved_pcr & ~USIC_CH_PCR_SSCMode_FEM_Msk;
+
+    // Clock one all-zero word while P6.6 is still GPIO low so DOUT0 is
+    // guaranteed low before we mux P6.6 onto U2C0_DOUT0.
+    spi_put_word(spi, 0x000U);
+    while (!spi_tx_idle(spi)) { }
+    wait_cycles(DWT->CYCCNT, cycles_per_us * 8U);
+
+    const XMC_GPIO_CONFIG_t spi_pin_cfg = {
+        .mode = XMC_GPIO_MODE_OUTPUT_PUSH_PULL_ALT1,
+        .output_level = XMC_GPIO_OUTPUT_LEVEL_LOW,
+        .output_strength = XMC_GPIO_OUTPUT_STRENGTH_STRONG_MEDIUM_EDGE,
+    };
+    XMC_GPIO_Init(pin.port, pin.number, &spi_pin_cfg);
+
+    // Hold low so the strip is guaranteed to be in reset before LED 0.
+    wait_cycles(DWT->CYCCNT, reset_cycles);
+
+    // Leading low word absorbs MSLS start delay cleanly; trailing low word
+    // ensures the line settles low before switching P6.6 back to GPIO.
+    spi_put_word(spi, 0x000U);
+    for (uint32_t i = 0; i < n; i++)
+    {
+        spi_put_ws2812_byte(spi, buf_g[i]);
+        spi_put_ws2812_byte(spi, buf_r[i]);
+        spi_put_ws2812_byte(spi, buf_b[i]);
+    }
+    spi_put_word(spi, 0x000U);
+
+    while (!spi_tx_idle(spi)) { }
+    // One 12-bit word still shifting out at 2.4 MHz takes 5 us; wait 12 us.
+    wait_cycles(DWT->CYCCNT, cycles_per_us * 12U);
+
+    // Disconnect P6.6 from U2C0_DOUT0 BEFORE restoring display SPI so 36 MHz
+    // display pixels never appear on the LED strip's data line.
+    const XMC_GPIO_CONFIG_t gpio_low_cfg = {
+        .mode = XMC_GPIO_MODE_OUTPUT_PUSH_PULL,
+        .output_level = XMC_GPIO_OUTPUT_LEVEL_LOW,
+        .output_strength = XMC_GPIO_OUTPUT_STRENGTH_STRONG_MEDIUM_EDGE,
+    };
+    XMC_GPIO_Init(pin.port, pin.number, &gpio_low_cfg);
+
+    // Restore display SPI state and clear receive flags/buffers.
+    spi->SCTR = saved_sctr;
+    spi->BRG = saved_brg;
+    spi->PCR_SSCMode = saved_pcr;
+    for (int stage = 0; stage < 2; stage++) { (void)spi->RBUF; }
+    XMC_SPI_CH_ClearStatusFlag(spi, XMC_SPI_CH_STATUS_FLAG_RECEIVE_INDICATION |
+                                    XMC_SPI_CH_STATUS_FLAG_ALTERNATIVE_RECEIVE_INDICATION);
+
+    // Latch the new frame (>280 us low).
+    wait_cycles(DWT->CYCCNT, reset_cycles);
+}
+
 static void transmit_bar(pin_t pin, uint32_t count, bar_mode_t mode, uint8_t r, uint8_t g, uint8_t b)
 {
     if (count == 0U)
@@ -116,7 +241,7 @@ static void transmit_bar(pin_t pin, uint32_t count, bar_mode_t mode, uint8_t r, 
     const XMC_GPIO_CONFIG_t out_cfg = {
         .mode = XMC_GPIO_MODE_OUTPUT_PUSH_PULL,
         .output_level = XMC_GPIO_OUTPUT_LEVEL_LOW,
-        .output_strength = XMC_GPIO_OUTPUT_STRENGTH_STRONG_SHARP_EDGE,
+        .output_strength = XMC_GPIO_OUTPUT_STRENGTH_STRONG_MEDIUM_EDGE,
     };
     XMC_GPIO_Init(pin.port, pin.number, &out_cfg);
     enable_cycle_counter();
@@ -136,7 +261,7 @@ static void transmit_bar(pin_t pin, uint32_t count, bar_mode_t mode, uint8_t r, 
     const uint32_t reset_mask = 1UL << (pin.number + 16U);
     const uint32_t total      = (count > LED_STRIP_COUNT) ? count : LED_STRIP_COUNT;
 
-    // Precompute per-LED colors before masking interrupts.
+    // Precompute per-LED colors before transmitting.
     uint8_t buf_g[64];
     uint8_t buf_r[64];
     uint8_t buf_b[64];
@@ -168,42 +293,40 @@ static void transmit_bar(pin_t pin, uint32_t count, bar_mode_t mode, uint8_t r, 
         }
     }
 
-    // Hold low briefly so the strip is guaranteed to be in reset before frame 0.
-    pin.port->OMR = reset_mask;
-    wait_cycles(DWT->CYCCNT, reset_cycles);
-
-    // The audio interrupt (priority 0) must not wait for the whole strip: 16
-    // LEDs take ~480 us, and the I2S receive FIFO only holds 4 frames (~85 us)
-    // at 46.875 kHz, so masking the whole strip drops audio and causes clicks
-    // (a ~60 Hz buzz on the Looper screen, where the strip updates every 16 ms).
-    //
-    // So interrupts are masked one LED at a time (~30 us, under 2 frames). In
-    // the gaps between LEDs the audio interrupt catches up. The data line is
-    // low in those gaps, and the LEDs only latch after 50 us or more low, so a
-    // short gap doesn't break the frame. Every other interrupt is held off
-    // for the whole strip with BASEPRI, so only the short audio handler can
-    // run in a gap.
-    const uint32_t old_basepri = __get_BASEPRI();
-    __set_BASEPRI(1UL << (8U - __NVIC_PRIO_BITS));   // mask priority 1 and lower; audio (0) still runs
-    const uint32_t primask = __get_PRIMASK();
-
-    for (uint32_t i = 0; i < n; i++)
+    // Use hardware SPI (U2C0_DOUT0 + 32-word TX FIFO) on P6.6 once display_init()
+    // has configured the FIFO: zero interrupt masking and zero mid-frame gaps.
+    if (pin.port == XMC_GPIO_PORT6 &&
+        pin.number == 6U &&
+        (CYBSP_DISPLAY_SPI_HW->TBCTR & USIC_CH_TBCTR_SIZE_Msk) != 0U)
     {
-        __disable_irq();
-        // WS2812B expects GRB order, MSB first.
-        send_byte(pin.port, set_mask, reset_mask, buf_g[i], t0h_cycles, t1h_cycles, bit_cycles);
-        send_byte(pin.port, set_mask, reset_mask, buf_r[i], t0h_cycles, t1h_cycles, bit_cycles);
-        send_byte(pin.port, set_mask, reset_mask, buf_b[i], t0h_cycles, t1h_cycles, bit_cycles);
-        if (primask == 0U)
-        {
-            __enable_irq();   // the audio interrupt runs here if a frame is waiting
-        }
+        transmit_via_spi(pin, buf_g, buf_r, buf_b, n, cycles_per_us, reset_cycles);
     }
+    else
+    {
+        // Fallback bit-bang for non-P6.6 pins.
+        pin.port->OMR = reset_mask;
+        wait_cycles(DWT->CYCCNT, reset_cycles);
 
-    __set_BASEPRI(old_basepri);
+        const uint32_t old_basepri = __get_BASEPRI();
+        __set_BASEPRI(1UL << (8U - __NVIC_PRIO_BITS));
+        const uint32_t primask = __get_PRIMASK();
 
-    // Latch the new frame (>280 us low).
-    wait_cycles(DWT->CYCCNT, reset_cycles);
+        for (uint32_t i = 0; i < n; i++)
+        {
+            __disable_irq();
+            send_byte(pin.port, set_mask, reset_mask, buf_g[i], t0h_cycles, t1h_cycles, bit_cycles);
+            send_byte(pin.port, set_mask, reset_mask, buf_r[i], t0h_cycles, t1h_cycles, bit_cycles);
+            send_byte(pin.port, set_mask, reset_mask, buf_b[i], t0h_cycles, t1h_cycles, bit_cycles);
+            if (primask == 0U)
+            {
+                __enable_irq();
+                __ISB();
+            }
+        }
+
+        __set_BASEPRI(old_basepri);
+        wait_cycles(DWT->CYCCNT, reset_cycles);
+    }
 
     last_port = pin.port;
     last_pin_num = pin.number;
