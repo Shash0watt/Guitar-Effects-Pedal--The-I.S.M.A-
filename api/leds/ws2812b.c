@@ -172,22 +172,35 @@ static void transmit_bar(pin_t pin, uint32_t count, bar_mode_t mode, uint8_t r, 
     pin.port->OMR = reset_mask;
     wait_cycles(DWT->CYCCNT, reset_cycles);
 
-    // Mask interrupts only for the active bit stream (~30 us per LED).
-    uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    // The audio interrupt (priority 0) must not wait for the whole strip: 16
+    // LEDs take ~480 us, and the I2S receive FIFO only holds 4 frames (~85 us)
+    // at 46.875 kHz, so masking the whole strip drops audio and causes clicks
+    // (a ~60 Hz buzz on the Looper screen, where the strip updates every 16 ms).
+    //
+    // So interrupts are masked one LED at a time (~30 us, under 2 frames). In
+    // the gaps between LEDs the audio interrupt catches up. The data line is
+    // low in those gaps, and the LEDs only latch after 50 us or more low, so a
+    // short gap doesn't break the frame. Every other interrupt is held off
+    // for the whole strip with BASEPRI, so only the short audio handler can
+    // run in a gap.
+    const uint32_t old_basepri = __get_BASEPRI();
+    __set_BASEPRI(1UL << (8U - __NVIC_PRIO_BITS));   // mask priority 1 and lower; audio (0) still runs
+    const uint32_t primask = __get_PRIMASK();
 
     for (uint32_t i = 0; i < n; i++)
     {
+        __disable_irq();
         // WS2812B expects GRB order, MSB first.
         send_byte(pin.port, set_mask, reset_mask, buf_g[i], t0h_cycles, t1h_cycles, bit_cycles);
         send_byte(pin.port, set_mask, reset_mask, buf_r[i], t0h_cycles, t1h_cycles, bit_cycles);
         send_byte(pin.port, set_mask, reset_mask, buf_b[i], t0h_cycles, t1h_cycles, bit_cycles);
+        if (primask == 0U)
+        {
+            __enable_irq();   // the audio interrupt runs here if a frame is waiting
+        }
     }
 
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    __set_BASEPRI(old_basepri);
 
     // Latch the new frame (>280 us low).
     wait_cycles(DWT->CYCCNT, reset_cycles);
