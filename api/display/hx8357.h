@@ -56,7 +56,9 @@ extern "C" {
 
 // Resets the display, configures it for this panel, clears it to black and
 // turns it on. Call once after cybsp_init(), before init_audio(): it blocks
-// for about 1 s.
+// for about 1 s. Set-up commands go out at 12 MHz and pixels at 36 MHz. If
+// the display still says it's asleep afterwards, set-up is repeated, up to
+// 3 times in all.
 void display_init(void);
 
 // Fills a rectangle with one colour. (x, y) is the top-left corner, with
