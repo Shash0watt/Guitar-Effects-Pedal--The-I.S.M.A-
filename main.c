@@ -91,12 +91,14 @@
 
 #include "api/board.h"
 #include "main_helpers.h"
+#include <stdio.h>
 
 int main(void)
 {
     init_board();
     freeze_monitor_report();
     init_buttons();
+    init_encoders();
     init_ui();                  // before the audio starts: it blocks for about 1 s
     init_adc();                 // before the audio: it polls the expression pedal
     init_audio(AUDIO_SAMPLE_RATE_HZ);
@@ -114,6 +116,14 @@ int main(void)
         freeze_monitor_step(LOOP_STEP_BUTTONS);
         handle_buttons();
         print_encoder_presses();
+        {
+            static int encoder4_value = 0;
+            int clicks = encoder_take_clicks(4);
+            if (clicks != 0) {
+                encoder4_value += clicks;
+                printf("encoder 4: %d\n", encoder4_value);
+            }
+        }
         freeze_monitor_step(LOOP_STEP_SCREEN);
         ui_poll();
         freeze_monitor_step(LOOP_STEP_LOOPER);

@@ -55,6 +55,9 @@ extern "C" {
 #define ENCODER_3_CLK_PIN       P0_9
 #define ENCODER_3_DT_PIN        P0_10
 #define ENCODER_3_BUTTON_PIN    P0_11
+#define ENCODER_4_CLK_PIN       P1_0
+#define ENCODER_4_DT_PIN        P1_1
+#define ENCODER_4_BUTTON_PIN    P1_8
 
 // The footswitches latch: each step flips between GND and 3.3 V, and every flip is
 // one press. init_buttons() gives their pins pull-downs, so an unused one is steady.
@@ -111,7 +114,8 @@ void print_encoder_presses(void);   // call from the main loop
 
 // The encoders have no end stops: they report clicks turned, and the screen
 // decides what a click changes (a setting, a cursor...).
-#define NUM_ENCODERS 4    // must match encoders[] in rotary_encoder.c
+#define NUM_ENCODERS 5    // must match encoders[] in rotary_encoder.c
+void init_encoders(void);                      // call once, after init_board() and before init_audio()
 void poll_encoders(void);
 int encoder_take_clicks(int index);            // clicks since the last call: + clockwise
 uint8_t encoder_is_pressed(int index);         // 1 while the knob is pushed in (debounced)
