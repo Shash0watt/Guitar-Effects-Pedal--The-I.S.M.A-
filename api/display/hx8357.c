@@ -5,12 +5,25 @@
 #include "hx8357_helpers.h"
 #include "xmc_common.h"
 
-void display_init(void)
+// Times display_init() has had to repeat its set-up because the display
+// still said it was asleep afterwards. Watch it in the debugger.
+volatile uint32_t dbg_display_setup_retries;
+
+#define DISPLAY_SETUP_ATTEMPTS 3
+
+static void set_up_display_once(void)
 {
-    use_36_mhz_spi_clock();
-    use_transmit_fifo();
-    XMC_Delay(HX8357_POWER_ON_DELAY_MILLISECONDS);
+    use_setup_spi_clock();
+    use_8_bit_words();
+
+    // Start from a known bus: chip select released and D/C on command, so any
+    // clock edges the display saw while the pins were still floating at boot
+    // are dropped when chip select goes high.
+    chip_select_end();
+    select_command_mode();
+
     display_reset();
+    display_reset();   // a second time, in case the first went in before the display was ready
     enable_extended_commands();
 
     configure_interface_pins();
@@ -23,8 +36,23 @@ void display_init(void)
     configure_tearing_effect_output();
 
     exit_sleep_mode();
+    use_36_mhz_spi_clock();                     // set-up done: pixels go fast
     display_fill_screen(DISPLAY_COLOR_BLACK);   // pixel memory starts out random
     turn_display_on();
+}
+
+void display_init(void)
+{
+    use_transmit_fifo();
+    XMC_Delay(HX8357_POWER_ON_DELAY_MILLISECONDS);
+
+    // If the display still says it's asleep, the set-up didn't take: do it again.
+    for (int attempt = 0; attempt < DISPLAY_SETUP_ATTEMPTS; attempt++)
+    {
+        if (attempt > 0) { dbg_display_setup_retries++; }
+        set_up_display_once();
+        if (!display_needs_setup()) { break; }
+    }
 }
 
 void display_fill_rectangle(uint16_t x, uint16_t y,

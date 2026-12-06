@@ -62,6 +62,17 @@ void restore_write_spi_clock(void)
     CYBSP_DISPLAY_SPI_HW->BRG = write_clock_settings;
 }
 
+// Set-up commands go out slowly. The datasheet's serial write cycle is 66 ns
+// at the shortest (about 15 MHz); 36 MHz works for pixels, but a command byte
+// that arrives garbled during set-up can leave the panel unconfigured and
+// stuck on white, and there is no second chance until the next check.
+// 144 MHz / ((PDIV 5 + 1) * 2) = 12 MHz.
+void use_setup_spi_clock(void)
+{
+    XMC_USIC_CH_SetBaudrateDivider(CYBSP_DISPLAY_SPI_HW, XMC_USIC_CH_BRG_CLOCK_SOURCE_DIVIDER,
+                                   false, 5U, XMC_USIC_CH_BRG_CTQSEL_PDIV, 0U, 1U);
+}
+
 // The board config asks for 24 MHz, the most its tool will set. Pixels read
 // back correctly at 36 MHz, so the display runs there:
 // 144 MHz / (2 * (PDIV 1 + 1)) = 36 MHz. If the picture ever shows wrong

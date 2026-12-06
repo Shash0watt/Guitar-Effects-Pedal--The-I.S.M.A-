@@ -18,6 +18,7 @@ void spi_write_byte(uint8_t byte);
 uint8_t spi_transfer_byte(uint8_t byte);
 void use_read_spi_clock(void);
 void restore_write_spi_clock(void);
+void use_setup_spi_clock(void);
 void use_36_mhz_spi_clock(void);
 void use_16_bit_words(void);
 void use_8_bit_words(void);
