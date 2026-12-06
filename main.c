@@ -120,6 +120,7 @@ int main(void)
         poll_looper();
         poll_storage();
         freeze_monitor_step(LOOP_STEP_STATUS);
+        update_led_strip();
 
         if (!status_tick_is_due()) { continue; }    // every 50 ms
         end_boot_beep_when_done();
