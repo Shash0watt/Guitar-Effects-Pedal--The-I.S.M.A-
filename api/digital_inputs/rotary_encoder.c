@@ -30,6 +30,7 @@ static encoder_t encoders[NUM_ENCODERS] = {
     { .pin_a = { ENCODER_1_CLK_PIN }, .pin_b = { ENCODER_1_DT_PIN }, .button_pin = { ENCODER_1_BUTTON_PIN } },
     { .pin_a = { ENCODER_2_CLK_PIN }, .pin_b = { ENCODER_2_DT_PIN }, .button_pin = { ENCODER_2_BUTTON_PIN } },
     { .pin_a = { ENCODER_3_CLK_PIN }, .pin_b = { ENCODER_3_DT_PIN }, .button_pin = { ENCODER_3_BUTTON_PIN } },
+    { .pin_a = { ENCODER_4_CLK_PIN }, .pin_b = { ENCODER_4_DT_PIN }, .button_pin = { ENCODER_4_BUTTON_PIN } },
 };
 
 // Pressing the knob pulls the button pin low, so pressed reads as 0.
@@ -81,6 +82,17 @@ static void poll_encoder(encoder_t *encoder) {
     encoder->previous_state = current_state;
 
     if (current_state == DETENT_STATE) count_click(encoder);
+}
+
+void init_encoders(void) {
+    const XMC_GPIO_CONFIG_t input_with_pull_up = { .mode = XMC_GPIO_MODE_INPUT_PULL_UP };
+    for (int encoder_index = 0; encoder_index < NUM_ENCODERS; encoder_index++) {
+        encoder_t *encoder = &encoders[encoder_index];
+        XMC_GPIO_Init(encoder->pin_a.port, encoder->pin_a.number, &input_with_pull_up);
+        XMC_GPIO_Init(encoder->pin_b.port, encoder->pin_b.number, &input_with_pull_up);
+        XMC_GPIO_Init(encoder->button_pin.port, encoder->button_pin.number, &input_with_pull_up);
+        encoder->previous_state = read_state(encoder);
+    }
 }
 
 // called every 1 ms by poll_inputs()
