@@ -43,6 +43,7 @@ void fx_gate_set_release(fx_gate_t *state, float release_ms)
     state->close_coefficient = coefficient_for_ms(release_ms / 5.0f, state->sample_rate);
 }
 
+__attribute__((optimize("O2")))
 void fx_gate_process(fx_gate_t *state, const float *input, float *output, uint32_t num_samples)
 {
     for (uint32_t index = 0; index < num_samples; index++) {

@@ -30,8 +30,8 @@ typedef struct {
     float z1, z2;
 } fx_biquad_state_t;
 
-static inline float fx_biquad_process(const fx_biquad_coefficients_t *c,
-                                      fx_biquad_state_t *s, float x)
+static inline __attribute__((always_inline)) float fx_biquad_process(
+    const fx_biquad_coefficients_t *c, fx_biquad_state_t *s, float x)
 {
     float y = c->b0 * x + s->z1;
     s->z1 = c->b1 * x - c->a1 * y + s->z2;

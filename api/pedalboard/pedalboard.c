@@ -388,11 +388,12 @@ void pb_set_tuner_reading(bool signal, float hz)
     pb.tuner.octave = midi / 12 - 1;
     pb.tuner.cents = roundf((semitones - (float)nearest) * 1000.0f) / 10.0f;
     pb.tuner.hz = roundf(hz * 100.0f) / 100.0f;
-    // Nearest open string, by pitch distance.
+    // Nearest open string, by pitch distance (scaled to the active A4 reference).
+    const float ref_scale = (float)pb.tuner.reference / 440.0f;
     int best = 0;
     float best_distance = 1e9f;
     for (int index = 0; index < GUITAR_STRING_COUNT; index++) {
-        const float distance = fabsf(log2f(hz / GUITAR_STRINGS[index].hz));
+        const float distance = fabsf(log2f(hz / (GUITAR_STRINGS[index].hz * ref_scale)));
         if (distance < best_distance) { best_distance = distance; best = index; }
     }
     pb.tuner.string = best;

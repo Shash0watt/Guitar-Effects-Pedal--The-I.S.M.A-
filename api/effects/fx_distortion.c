@@ -46,12 +46,13 @@ void fx_distortion_set_level(fx_distortion_t *state, float level_db)
 }
 
 /* Straight up to +-1.5, rounded into a flat +-1 by a cubic, flat beyond. */
-static inline float clip_with_knee(float x)
+static inline __attribute__((always_inline)) float clip_with_knee(float x)
 {
     x = fx_clamp(x, -1.5f, 1.5f);
-    return x - x * x * x / 6.75f;
+    return x - x * x * x * (1.0f / 6.75f);
 }
 
+__attribute__((optimize("O2")))
 void fx_distortion_process(fx_distortion_t *state, const float *input, float *output,
                            uint32_t num_samples)
 {

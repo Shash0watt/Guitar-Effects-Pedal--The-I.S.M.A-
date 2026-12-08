@@ -4,7 +4,6 @@
 // Both call process_sample(), which works on samples centered on 0.
 // The looper (api/looper) taps in right after the effect.
 #include "../board.h"
-#include "../tuner/pitch.h"
 #include "cybsp.h"
 #include <math.h>
 
@@ -17,11 +16,9 @@
 // -20 dBFS: about 0.2 Vrms out of the PCM5102. Full scale (2.1 Vrms) would be
 // painful in headphones.
 #define SINE_TEST_AMPLITUDE (AUDIO_FULL_SCALE / 10)
-#define TO_PITCH_SAMPLE(s)  ((s) >> 8)   // 24-bit (-8388608..8388607) -> 16-bit (-32768..32767)
 #else
 // About -6 dBFS: 0.54 V peak on P14.8.
 #define SINE_TEST_AMPLITUDE 1000
-#define TO_PITCH_SAMPLE(s)  ((s) << 4)   // 12-bit (-2048..2047) -> 16-bit (-32768..32752)
 #endif
 
 #define SAMPLES_PER_INPUT_POLL (AUDIO_SAMPLE_RATE_HZ / 1000U)   // 1 ms
@@ -187,7 +184,6 @@ __STATIC_FORCEINLINE void trigger_input_poll(void)
 __STATIC_FORCEINLINE int32_t process_sample(int32_t input)
 {
     const uint32_t start_cycle = DWT->CYCCNT;
-    pitch_capture_sample(TO_PITCH_SAMPLE(input));   // the tuner listens to the dry input (16-bit)
     int32_t output;
     if (test_mode == AUDIO_TEST_MIDSCALE)      { output = 0; }
     else if (test_mode == AUDIO_TEST_SINE_1K)  { output = next_test_sine_sample(); }

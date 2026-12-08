@@ -44,6 +44,7 @@ void fx_overdrive_set_level(fx_overdrive_t *state, float knob)
         fx_knob_to_gain(knob, OVERDRIVE_LEVEL_MIN_DB, OVERDRIVE_LEVEL_MAX_DB);
 }
 
+__attribute__((optimize("O2")))
 void fx_overdrive_process(fx_overdrive_t *state, const float *input, float *output,
                           uint32_t num_samples)
 {

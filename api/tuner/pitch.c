@@ -29,8 +29,10 @@
  */
 
 #include "pitch.h"
+#include "../effects/fx_biquad.h"
 
 #include <math.h>
+#include <string.h>
 
 /* === Ring buffer (written by the audio interrupt) === */
 
@@ -88,13 +90,21 @@
  * far deeper than the one we picked, the picked one was only half the period.
  * Dips already below OCTAVE_CHECK_MIN_DIP are clean enough to trust as they
  * are; this also keeps two tiny noise-level numbers from being compared. */
-#define OCTAVE_CHECK_MIN_DIP 0.05f
-#define OCTAVE_CHECK_RATIO   0.4f
+#define OCTAVE_CHECK_MIN_DIP 0.01f
+#define OCTAVE_CHECK_RATIO   0.65f
+#define MAX_ACCEPTED_DIP     0.20f
+
+/* Harmonic-suppression low-pass applied inside pitch_measure() before YIN.
+ * Keeps fundamentals up to 1 kHz intact while suppressing upper pick-attack
+ * overtones that cause octave errors on low strings. */
+#define TUNER_LPF_HZ         1400.0f
+#define TUNER_LPF_Q          0.7071f
 
 /* Level gate: RMS of the low-passed input, as a fraction of full scale.
- * 0.003 is -50 dBFS (about 100 counts): below it there is nothing worth
- * tuning, only hiss and hum, so it reports nothing. */
-#define MIN_RMS_LEVEL    0.003f
+ * Because pedal.c feeds the tuner with a +12 dB (4x) boost, 0.004 corresponds
+ * to about -60 dBFS at the ADC: sensitive to quiet decay and high strings
+ * while still gating out silence once 60/120 Hz hum is notched out. */
+#define MIN_RMS_LEVEL    0.004f
 #define FULL_SCALE       32768.0f
 
 _Static_assert((RING_LENGTH & RING_INDEX_MASK) == 0U, "ring length must be a power of two");
@@ -113,6 +123,8 @@ static volatile uint32_t ring_write_index;   /* where the next sample goes */
 static float analysis_samples[SNAPSHOT_LENGTH];        /* raw, then low-passed */
 static float coarse_samples[COARSE_LENGTH];            /* every 4th low-passed sample */
 static float normalized_difference[COARSE_MAX_LAG + 1U];
+static fx_biquad_coefficients_t tuner_lpf;
+static bool tuner_lpf_ready;
 
 void pitch_capture_sample(int32_t sample)
 {
@@ -166,10 +178,17 @@ static void lowpass_in_place(float *values)
 }
 
 /* Scales the samples to +-1, subtracts their average (DC offset from the
- * converter would otherwise look like a huge difference at every lag) and
- * returns their RMS level as a fraction of full scale. */
-static float remove_dc_and_measure_level(float *values, uint32_t length)
+ * converter would otherwise look like a huge difference at every lag), runs
+ * a 1.4 kHz 2-pole Butterworth low-pass to suppress upper harmonics and hiss,
+ * and returns the band-limited RMS level as a fraction of full scale. */
+static float condition_and_measure_level(float *values, uint32_t length)
 {
+    if (!tuner_lpf_ready)
+    {
+        fx_biquad_low_pass(&tuner_lpf, (float)PITCH_SAMPLE_RATE_HZ, TUNER_LPF_HZ, TUNER_LPF_Q);
+        tuner_lpf_ready = true;
+    }
+
     const float scale = 1.0f / (LOWPASS_GAIN * FULL_SCALE);
     float sum = 0.0f;
     for (uint32_t sample_index = 0; sample_index < length; sample_index++)
@@ -179,11 +198,14 @@ static float remove_dc_and_measure_level(float *values, uint32_t length)
     }
     float mean = sum / (float)length;
 
+    fx_biquad_state_t lpf_state;
+    memset(&lpf_state, 0, sizeof(lpf_state));
     float sum_of_squares = 0.0f;
     for (uint32_t sample_index = 0; sample_index < length; sample_index++)
     {
-        values[sample_index] -= mean;
-        sum_of_squares += values[sample_index] * values[sample_index];
+        float y = fx_biquad_process(&tuner_lpf, &lpf_state, values[sample_index] - mean);
+        values[sample_index] = y;
+        sum_of_squares += y * y;
     }
     return sqrtf(sum_of_squares / (float)length);
 }
@@ -383,10 +405,10 @@ bool pitch_measure(float *hz)
 {
     copy_latest_samples(analysis_samples);
     lowpass_in_place(analysis_samples);
-    float level = remove_dc_and_measure_level(analysis_samples, FILTERED_LENGTH);
+    float level = condition_and_measure_level(analysis_samples, FILTERED_LENGTH);
     if (level < MIN_RMS_LEVEL)
     {
-        return false;   /* silence or hum */
+        return false;   /* silence or noise floor */
     }
 
     keep_every_fourth_sample(analysis_samples, coarse_samples);
@@ -400,9 +422,9 @@ bool pitch_measure(float *hz)
 
     float dip_depth;
     float period = refine_period(analysis_samples, coarse_period * (float)DECIMATION, &dip_depth);
-    if (period <= 0.0f)
+    if (period <= 0.0f || dip_depth > MAX_ACCEPTED_DIP)
     {
-        return false;   /* unsteady */
+        return false;   /* unsteady or noisy transient */
     }
     period = correct_octave_error(analysis_samples, normalized_difference,
                                   coarse_period, period, dip_depth);

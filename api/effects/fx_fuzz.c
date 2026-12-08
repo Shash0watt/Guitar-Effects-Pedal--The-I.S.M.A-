@@ -48,12 +48,13 @@ void fx_fuzz_set_level(fx_fuzz_t *state, float level_db)
 
 /* Smooth asymmetric saturation: same 2x negative slope and -0.8 ceiling as
  * before, but without a hard corner that produces heavy aliasing hash. */
-static inline float lopsided_clip(float x)
+static inline __attribute__((always_inline)) float lopsided_clip(float x)
 {
     if (x >= 0.0f) return x / (1.0f + x);
     return (0.8f * x) / (NEGATIVE_LIMIT - x);
 }
 
+__attribute__((optimize("O2")))
 void fx_fuzz_process(fx_fuzz_t *state, const float *input, float *output, uint32_t num_samples)
 {
     for (uint32_t index = 0; index < num_samples; index++) {

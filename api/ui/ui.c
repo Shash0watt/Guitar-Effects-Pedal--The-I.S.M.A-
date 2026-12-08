@@ -23,10 +23,12 @@
 #include <math.h>
 
 #define FRAME_INTERVAL_MS       50u
-#define TUNER_INTERVAL_MS       50u
+#define TUNER_INTERVAL_MS       20u     // 50 Hz tuner updates for snappy response
 #define CPU_LOAD_INTERVAL_MS    500u
 #define DISPLAY_CHECK_MS        1000u   // how often to make sure the display is still awake
-#define TUNER_HOLD_MS           400u    // keep showing the last pitch through short gaps
+#define TUNER_HOLD_MS           250u    // keep showing the last pitch through short gaps
+#define TUNER_SNAP_CENTS        45.0f   // jump larger than this = new string / note
+#define TUNER_CONFIRM_CENTS     30.0f   // two readings within this confirm a lock or jump
 #define METER_RANGE_DB          48.0f   // the meters show the top 48 dB
 
 static uint32_t now_ms;
@@ -109,17 +111,83 @@ static void read_buttons(void)
 // Readings from the audio side
 // ============================================================================
 
+static float median3(float a, float b, float c)
+{
+    if (a > b) { float t = a; a = b; b = t; }
+    if (b > c) { float t = b; b = c; c = t; }
+    if (a > b) { float t = a; a = b; b = t; }
+    return b;
+}
+
+static float cents_between(float a_hz, float b_hz)
+{
+    return 1200.0f * log2f(a_hz / b_hz);
+}
+
 static void update_tuner(void)
 {
-    if (pb.screen != SCREEN_TUNER || now_ms - last_tuner_ms < TUNER_INTERVAL_MS) { return; }
-    last_tuner_ms = now_ms;
-    float hz = 0.0f;
-    if (pitch_measure(&hz)) {
-        last_pitch_ms = now_ms;
-        pb_set_tuner_reading(true, hz);
-    } else if (now_ms - last_pitch_ms > TUNER_HOLD_MS) {
-        pb_set_tuner_reading(false, 0.0f);
+    static bool has_lock;
+    static bool has_pending;
+    static float pending_hz;
+    static float smoothed_hz;
+    static float history[3];
+    static uint8_t history_index;
+
+    if (pb.screen != SCREEN_TUNER) {
+        has_lock = false;
+        has_pending = false;
+        return;
     }
+    if (now_ms - last_tuner_ms < TUNER_INTERVAL_MS) { return; }
+    last_tuner_ms = now_ms;
+
+    float hz = 0.0f;
+    if (!pitch_measure(&hz)) {
+        if (now_ms - last_pitch_ms > TUNER_HOLD_MS) {
+            has_lock = false;
+            has_pending = false;
+            if (pb.tuner.signal) {
+                pb_set_tuner_reading(false, 0.0f);
+                events_this_millisecond = true;
+            }
+        }
+        return;
+    }
+
+    last_pitch_ms = now_ms;
+
+    // Coming from silence, or jumping to a different note/string: wait for two
+    // agreeing readings (20 ms) so single-frame pick transients or octave blips
+    // never flash wrong notes, then snap immediately.
+    if (!has_lock || fabsf(cents_between(hz, smoothed_hz)) > TUNER_SNAP_CENTS) {
+        if (has_pending && fabsf(cents_between(hz, pending_hz)) <= TUNER_CONFIRM_CENTS) {
+            smoothed_hz = 0.5f * (pending_hz + hz);
+            history[0] = history[1] = history[2] = smoothed_hz;
+            history_index = 0;
+            has_lock = true;
+            has_pending = false;
+            pb_set_tuner_reading(true, smoothed_hz);
+            events_this_millisecond = true;
+        } else {
+            pending_hz = hz;
+            has_pending = true;
+        }
+        return;
+    }
+
+    // Locked onto the current note: 3-sample median kills isolated jitter, and
+    // adaptive smoothing keeps the readout steady near tune while tracking peg turns.
+    has_pending = false;
+    history[history_index] = hz;
+    history_index = (uint8_t)((history_index + 1u) % 3u);
+    const float med_hz = median3(history[0], history[1], history[2]);
+    const float diff_cents = fabsf(cents_between(med_hz, smoothed_hz));
+    const float alpha = (diff_cents < 4.0f)  ? 0.25f
+                      : (diff_cents < 15.0f) ? 0.50f
+                                             : 0.80f;
+    smoothed_hz += alpha * (med_hz - smoothed_hz);
+    pb_set_tuner_reading(true, smoothed_hz);
+    events_this_millisecond = true;
 }
 
 // Carries out what the Looper screen asked for, and copies the looper's state to it.

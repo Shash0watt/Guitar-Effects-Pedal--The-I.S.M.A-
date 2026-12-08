@@ -36,6 +36,7 @@
 #include "../effects/fx_reverb.h"
 #include "../effects/fx_tremolo.h"
 #include "../pedalboard/pedalboard.h"
+#include "../tuner/pitch.h"
 #include "cybsp.h"
 #include <string.h>
 
@@ -98,6 +99,7 @@ static fx_biquad_state_t        input_hum_120_state;
 
 // --- Audio interrupt side ---------------------------------------------------
 
+__attribute__((optimize("O2")))
 static void process_stage(int index, float *sample)
 {
     effect_state_t *state = &effect_states[index];
@@ -123,6 +125,7 @@ static void process_stage(int index, float *sample)
 // between is in api/expression_pedal. Read straight from the pedal, not stored
 // in the pedalboard: moving it isn't an edit to the preset.
 
+__attribute__((optimize("O2")))
 static int32_t process_chain(int32_t sample)
 {
     float value = (float)sample / SAMPLE_FULL_SCALE;
@@ -131,6 +134,10 @@ static int32_t process_chain(int32_t sample)
     value = fx_biquad_process(&input_hum_60,  &input_hum_60_state,  value);
     value = fx_biquad_process(&input_hum_120, &input_hum_120_state, value);
 #endif
+    // Feed the tuner from the hum-filtered dry signal with +12 dB (4x) boost
+    // so quiet/decaying passive guitar notes keep full 16-bit resolution
+    // without clipping normal playing (up to -12 dBFS). Still runs when muted.
+    pitch_capture_sample((int32_t)(value * (32768.0f * 4.0f)));
     value *= fx_smoothed_next(&input_gain);
     const int count = stage_count;
     for (int index = 0; index < count; index++) {

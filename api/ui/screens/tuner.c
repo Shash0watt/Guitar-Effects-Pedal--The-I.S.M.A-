@@ -24,23 +24,29 @@
 #define SEGMENT_GAP         3
 #define SEGMENT_PITCH       (SEGMENT_WIDTH + SEGMENT_GAP)
 #define METER_LEFT          (240 - SEGMENT_WIDTH / 2 - SEGMENTS_PER_SIDE * SEGMENT_PITCH)
-#define IN_TUNE_CENTS       3.0f    // centre segment lights green within this
-#define CLOSE_CENTS         15.0f   // amber up to here, red beyond
+#define IN_TUNE_CENTS       1.5f    // centre segment lights green within this
+#define CLOSE_CENTS         10.0f   // amber up to here, red beyond
 #define NOTE_X              240     // centre of the big note letter
 #define NOTE_Y              96
 
 // Stands for "no segment lit" (no signal): never equal to a real segment.
 #define NO_SEGMENT          (SEGMENTS_PER_SIDE + 1)
 
+// Non-linear scale: finer (~2-3 cent) steps close to 0 cents for precise
+// fine-tuning, wider steps out toward +-50 cents.
+static const float SEGMENT_EDGES[SEGMENTS_PER_SIDE] = {
+    3.5f, 6.0f, 9.0f, 12.5f, 16.5f, 21.5f, 27.5f, 34.5f, 42.0f, 50.0f
+};
+
 // Which segment the reading falls on: 0 = centre, -10..-1 flat, 1..10 sharp.
 static int segment_for_cents(float cents)
 {
     float distance = fabsf(cents);
     if (distance <= IN_TUNE_CENTS) return 0;
-    float cents_per_segment = (50.0f - IN_TUNE_CENTS) / SEGMENTS_PER_SIDE;
-    int steps = (int)ceilf((distance - IN_TUNE_CENTS) / cents_per_segment);
-    if (steps < 1) steps = 1;
-    if (steps > SEGMENTS_PER_SIDE) steps = SEGMENTS_PER_SIDE;
+    int steps = SEGMENTS_PER_SIDE;
+    for (int i = 0; i < SEGMENTS_PER_SIDE; i++) {
+        if (distance <= SEGMENT_EDGES[i]) { steps = i + 1; break; }
+    }
     return cents > 0 ? steps : -steps;
 }
 
