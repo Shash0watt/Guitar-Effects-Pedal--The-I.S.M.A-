@@ -238,7 +238,9 @@ static bool led1_is_on(void)
 
 void update_led_strip(void)
 {
+#if LED_STRIP_ENABLED
     leds_update_for_pedalboard((pin_t){ LED_DATA_PIN }, LED_STRIP_BRIGHTNESS);
+#endif
 }
 
 void update_status_leds(void)

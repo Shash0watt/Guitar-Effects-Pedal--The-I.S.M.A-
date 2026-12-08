@@ -83,7 +83,8 @@ extern "C" {
 #define TEST_MODE_LED_PIN       P5_9    // LED1
 #define SIGNAL_LED_PIN          P5_8    // LED2: input health / signal present
 
-// WS2812B LED strip: header X2 (P6.6).
+// WS2812B LED strip: header X2 (P6.6). Set LED_STRIP_ENABLED to 1 to drive it.
+#define LED_STRIP_ENABLED       1
 #define LED_DATA_PIN            P6_6
 #define LED_STRIP_COUNT         16U
 

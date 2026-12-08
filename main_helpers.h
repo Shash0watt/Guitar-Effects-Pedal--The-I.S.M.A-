@@ -11,7 +11,7 @@ void start_boot_beep(void);   // 1 kHz tone for 1 s; call after init_audio()
 // --- every 1 ms ---
 void wait_for_next_millisecond(void);
 void handle_buttons(void);    // the looper's buttons; main.c lists them
-void update_led_strip(void);  // WS2812B strip: instant knob feedback + 60 fps Looper animation
+void update_led_strip(void);  // WS2812B strip: instant knob feedback (transmits only on change)
 
 // Call exactly once per millisecond. True on every 50th call: time to run the
 // status functions below.

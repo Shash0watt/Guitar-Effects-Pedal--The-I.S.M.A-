@@ -11,17 +11,15 @@
 //
 // On LED_DATA_PIN (P6.6), P6.6 is USIC2 channel 0's MOSI output (U2C0_DOUT0),
 // the same SPI channel the display uses from the main loop. While Display CS
-// is high, we borrow that channel at 2.4 MHz (3 SPI bits per WS2812B bit,
-// 12-bit words) and stream the whole strip through its 32-word hardware TX
-// FIFO (160 us buffered). That runs with ALL interrupts enabled: zero audio
+// is high, we borrow that channel at 3.27 MHz (4 SPI bits per WS2812B bit,
+// 16-bit words) and stream the whole strip through its 32-word hardware TX
+// FIFO (~156 us buffered). That runs with ALL interrupts enabled: zero audio
 // dropouts and zero mid-frame WS2812B latches even under heavy 4-effect DSP.
 // Any other GPIO pin falls back to DWT bit-banging.
 
 #define DIALS_PER_PAGE      4
 #define KNOB4_INDEX         3
-#define RAINBOW_FRAME_MS    16U     // ~60 fps animation on Looper
-#define RAINBOW_HUE_STEP    3U      // hue units per frame (~1.35 s per full cycle)
-#define RAINBOW_HUE_SPAN    112U    // ~157 deg across strip -> contrasting edges + smooth gradient
+#define RAINBOW_HUE_SPAN    210U    // static rainbow across strip (red -> green -> blue -> violet)
 
 typedef enum {
     BAR_MODE_SOLID = 0,
@@ -35,8 +33,6 @@ static bar_mode_t last_mode = BAR_MODE_SOLID;
 static uint8_t last_r = 0U;
 static uint8_t last_g = 0U;
 static uint8_t last_b = 0U;
-static uint8_t rainbow_phase = 0U;
-static uint32_t last_rainbow_ms = 0U;
 
 static void enable_cycle_counter(void)
 {
@@ -104,12 +100,14 @@ static void rainbow_wheel(uint8_t pos, uint8_t brightness, uint8_t *r, uint8_t *
     *b = scale_channel(bv, brightness);
 }
 
-// Encodes a 4-bit nibble into 12 SPI bits at 2.4 MHz (416.7 ns/bit):
-//   WS2812B '0' -> 100 (417 ns high, 833 ns low)
-//   WS2812B '1' -> 110 (833 ns high, 417 ns low)
+// Encodes a 4-bit nibble into 16 SPI bits at 3.273 MHz (305.6 ns/bit):
+//   WS2812B '0' -> 1000 (306 ns high, 917 ns low)
+//   WS2812B '1' -> 1110 (917 ns high, 306 ns low)
+// 306 ns T0H sits in the center of both WS2812B (250..550 ns) and WS2812B-V5
+// (220..380 ns) specs, avoiding '0' bits being misread as '1' bits.
 static const uint16_t ws2812_nibble_lut[16] = {
-    0x924U, 0x926U, 0x934U, 0x936U, 0x9A4U, 0x9A6U, 0x9B4U, 0x9B6U,
-    0xD24U, 0xD26U, 0xD34U, 0xD36U, 0xDA4U, 0xDA6U, 0xDB4U, 0xDB6U,
+    0x8888U, 0x888EU, 0x88E8U, 0x88EEU, 0x8E88U, 0x8E8EU, 0x8EE8U, 0x8EEEU,
+    0xE888U, 0xE88EU, 0xE8E8U, 0xE8EEU, 0xEE88U, 0xEE8EU, 0xEEE8U, 0xEEEEU,
 };
 
 static bool spi_tx_idle(XMC_USIC_CH_t *spi)
@@ -130,7 +128,7 @@ static inline void spi_put_ws2812_byte(XMC_USIC_CH_t *spi, uint8_t byte)
     spi_put_word(spi, ws2812_nibble_lut[byte & 0x0FU]);
 }
 
-// Drives P6.6 via USIC2_CH0 (U2C0_DOUT0) at 2.4 MHz using its 32-word TX FIFO.
+// Drives P6.6 via USIC2_CH0 (U2C0_DOUT0) at 3.273 MHz using its 32-word TX FIFO.
 // Runs with all interrupts enabled so the audio ISR never drops frames and the
 // hardware FIFO prevents any mid-frame gaps/latches even under heavy DSP load.
 static void transmit_via_spi(pin_t pin,
@@ -152,31 +150,31 @@ static void transmit_via_spi(pin_t pin,
     const uint32_t saved_sctr = spi->SCTR;
     const uint32_t saved_pcr  = spi->PCR_SSCMode;
 
-    // 2.4 MHz SPI clock -> 416.7 ns/bit, 3 bits = 1.25 us (800 kHz WS2812B).
-    // At 144 MHz fPERIPH: PDIV = 29 -> 144 MHz / ((29 + 1) * 2) = 2.400 MHz.
+    // 3.273 MHz SPI clock -> 305.6 ns/bit, 4 bits = 1.222 us (~818 kHz WS2812B).
+    // At 144 MHz fPERIPH: PDIV = 21 -> 144 MHz / ((21 + 1) * 2) = 3.273 MHz.
     const uint32_t fperiph = XMC_SCU_CLOCK_GetPeripheralClockFrequency();
-    const uint32_t pdiv = ((fperiph + 2400000U) / (2U * 2400000U)) - 1U;
+    const uint32_t pdiv = ((fperiph + 3272727U) / (2U * 3272727U)) - 1U;
     XMC_USIC_CH_SetBaudrateDivider(spi, XMC_USIC_CH_BRG_CLOCK_SOURCE_DIVIDER,
                                    false, pdiv, XMC_USIC_CH_BRG_CTQSEL_PDIV, 0U, 1U);
 
-    // Passive data level LOW (PDL = 0), MSB first, 12-bit words (4 LED bits),
+    // Passive data level LOW (PDL = 0), MSB first, 16-bit words (4 LED bits),
     // unlimited frame length (FLE = 63, FEM = 0) so words stream back-to-back.
     spi->SCTR = (saved_sctr & ~(USIC_CH_SCTR_PDL_Msk | USIC_CH_SCTR_WLE_Msk | USIC_CH_SCTR_FLE_Msk)) |
                 USIC_CH_SCTR_SDIR_Msk |
-                (11UL << USIC_CH_SCTR_WLE_Pos) |
+                (15UL << USIC_CH_SCTR_WLE_Pos) |
                 (63UL << USIC_CH_SCTR_FLE_Pos);
     spi->PCR_SSCMode = saved_pcr & ~USIC_CH_PCR_SSCMode_FEM_Msk;
 
     // Clock one all-zero word while P6.6 is still GPIO low so DOUT0 is
     // guaranteed low before we mux P6.6 onto U2C0_DOUT0.
-    spi_put_word(spi, 0x000U);
+    spi_put_word(spi, 0x0000U);
     while (!spi_tx_idle(spi)) { }
-    wait_cycles(DWT->CYCCNT, cycles_per_us * 8U);
+    wait_cycles(DWT->CYCCNT, cycles_per_us * 12U);
 
     const XMC_GPIO_CONFIG_t spi_pin_cfg = {
         .mode = XMC_GPIO_MODE_OUTPUT_PUSH_PULL_ALT1,
         .output_level = XMC_GPIO_OUTPUT_LEVEL_LOW,
-        .output_strength = XMC_GPIO_OUTPUT_STRENGTH_STRONG_MEDIUM_EDGE,
+        .output_strength = XMC_GPIO_OUTPUT_STRENGTH_STRONG_SLOW_EDGE,
     };
     XMC_GPIO_Init(pin.port, pin.number, &spi_pin_cfg);
 
@@ -184,26 +182,28 @@ static void transmit_via_spi(pin_t pin,
     wait_cycles(DWT->CYCCNT, reset_cycles);
 
     // Leading low word absorbs MSLS start delay cleanly; trailing low word
-    // ensures the line settles low before switching P6.6 back to GPIO.
-    spi_put_word(spi, 0x000U);
+    // ensures the line settles low before latching.
+    spi_put_word(spi, 0x0000U);
     for (uint32_t i = 0; i < n; i++)
     {
         spi_put_ws2812_byte(spi, buf_g[i]);
         spi_put_ws2812_byte(spi, buf_r[i]);
         spi_put_ws2812_byte(spi, buf_b[i]);
     }
-    spi_put_word(spi, 0x000U);
+    spi_put_word(spi, 0x0000U);
 
     while (!spi_tx_idle(spi)) { }
-    // One 12-bit word still shifting out at 2.4 MHz takes 5 us; wait 12 us.
-    wait_cycles(DWT->CYCCNT, cycles_per_us * 12U);
+    // One 16-bit word still shifting out at 3.273 MHz takes ~4.9 us; wait 12 us
+    // plus the >280 us latch period while U2C0_DOUT0 holds the line solidly low,
+    // before XMC_GPIO_Init() briefly tri-states P6.6 when switching back to GPIO.
+    wait_cycles(DWT->CYCCNT, cycles_per_us * 12U + reset_cycles);
 
     // Disconnect P6.6 from U2C0_DOUT0 BEFORE restoring display SPI so 36 MHz
     // display pixels never appear on the LED strip's data line.
     const XMC_GPIO_CONFIG_t gpio_low_cfg = {
         .mode = XMC_GPIO_MODE_OUTPUT_PUSH_PULL,
         .output_level = XMC_GPIO_OUTPUT_LEVEL_LOW,
-        .output_strength = XMC_GPIO_OUTPUT_STRENGTH_STRONG_MEDIUM_EDGE,
+        .output_strength = XMC_GPIO_OUTPUT_STRENGTH_STRONG_SLOW_EDGE,
     };
     XMC_GPIO_Init(pin.port, pin.number, &gpio_low_cfg);
 
@@ -214,9 +214,6 @@ static void transmit_via_spi(pin_t pin,
     for (int stage = 0; stage < 2; stage++) { (void)spi->RBUF; }
     XMC_SPI_CH_ClearStatusFlag(spi, XMC_SPI_CH_STATUS_FLAG_RECEIVE_INDICATION |
                                     XMC_SPI_CH_STATUS_FLAG_ALTERNATIVE_RECEIVE_INDICATION);
-
-    // Latch the new frame (>280 us low).
-    wait_cycles(DWT->CYCCNT, reset_cycles);
 }
 
 static void transmit_bar(pin_t pin, uint32_t count, bar_mode_t mode, uint8_t r, uint8_t g, uint8_t b)
@@ -241,7 +238,7 @@ static void transmit_bar(pin_t pin, uint32_t count, bar_mode_t mode, uint8_t r, 
     const XMC_GPIO_CONFIG_t out_cfg = {
         .mode = XMC_GPIO_MODE_OUTPUT_PUSH_PULL,
         .output_level = XMC_GPIO_OUTPUT_LEVEL_LOW,
-        .output_strength = XMC_GPIO_OUTPUT_STRENGTH_STRONG_MEDIUM_EDGE,
+        .output_strength = XMC_GPIO_OUTPUT_STRENGTH_STRONG_SLOW_EDGE,
     };
     XMC_GPIO_Init(pin.port, pin.number, &out_cfg);
     enable_cycle_counter();
@@ -398,15 +395,11 @@ void leds_update_for_pedalboard(pin_t pin, uint8_t brightness)
 
         case SCREEN_LOOPER:
         {
-            // Knob 4 controls loop volume (0..100%) -> ~60 fps shifting rainbow gradient.
+            // Knob 4 controls loop volume (0..100%) -> static rainbow gradient
+            // (only transmits when the volume changes, avoiding periodic SPI noise).
             float fraction = (float)pb.looper.volume_percent / 100.0f;
             uint32_t lit = fraction_to_count(fraction);
-            if (lit > 0U && (pb.time_ms - last_rainbow_ms) >= RAINBOW_FRAME_MS)
-            {
-                last_rainbow_ms = pb.time_ms;
-                rainbow_phase = (uint8_t)(rainbow_phase + RAINBOW_HUE_STEP);
-            }
-            transmit_bar(pin, lit, BAR_MODE_RAINBOW, brightness, rainbow_phase, 0U);
+            transmit_bar(pin, lit, BAR_MODE_RAINBOW, brightness, 0U, 0U);
             return;
         }
 
