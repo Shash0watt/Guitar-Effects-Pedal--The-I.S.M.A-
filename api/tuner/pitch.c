@@ -116,6 +116,8 @@ static float normalized_difference[COARSE_MAX_LAG + 1U];
 
 void pitch_capture_sample(int32_t sample)
 {
+    if (sample > 32767)  { sample = 32767; }
+    if (sample < -32768) { sample = -32768; }
     uint32_t index = ring_write_index;
     ring_buffer[index] = (int16_t)sample;
     /* pitch_measure() only ever runs between two of these interrupts, so it
