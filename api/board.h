@@ -135,8 +135,10 @@ void init_buttons(void);                 // call once, after init_board() and be
 void poll_buttons(void);
 bool button_was_pressed(int index);      // true once per press (a footswitch: per flip). Kept until it is asked for
 #define FOOTSWITCH_COUNT 4               // footswitch 1 is BUTTON_0, 2 is BUTTON_1...
-#define LOOPER_RECORD_BUTTON BUTTON_1    // on the Looper screen: footswitch 2, P0.14
-#define LOOPER_PLAY_BUTTON   BUTTON_2    // and footswitch 3, P0.13
+#define LOOPER_PREV_BUTTON   BUTTON_0    // on the Looper screen: footswitch 1, P0.15 (previous loop)
+#define LOOPER_RECORD_BUTTON BUTTON_1    // footswitch 2, P0.14 (start / stop recording, or layer)
+#define LOOPER_PLAY_BUTTON   BUTTON_2    // footswitch 3, P0.13 (turn loop on / off)
+#define LOOPER_NEXT_BUTTON   BUTTON_3    // footswitch 4, P0.12 (next loop)
 
 
 // === Expression pedal (api/expression_pedal) ===
@@ -297,8 +299,16 @@ void looper_toggle_play(void);   // while recording: ends it and plays
 // again. When the loop is stopped, plays it from the start and adds to it. May
 // also be called from the input interrupt while the loop is playing.
 void looper_toggle_overdub(void);
-void looper_clear(void);         // stop and forget the loop
-void looper_set_level(float level);          // loop volume, 0..1
+void looper_clear(void);         // stop and forget the current loop slot
+void looper_clear_all(void);     // stop and forget all loop slots
+void looper_select_slot(int slot);
+void looper_next_slot(void);
+void looper_prev_slot(void);
+int  looper_get_slot(void);                  // selected slot, 0..LOOPER_SLOT_COUNT - 1
+looper_state_t looper_get_slot_state(int slot);  // state of any slot (all 4 can play at once)
+bool looper_slot_has_loop(int slot);         // true when that slot holds a recorded loop
+bool looper_is_busy(void);                   // true when any slot is recording, layering, loading or stopping
+void looper_set_level(float level);          // master loop volume, 0..1
 
 float looper_get_length_seconds(void);       // 0 when there is no loop
 float looper_get_position(void);             // 0..1 through the recording or the loop

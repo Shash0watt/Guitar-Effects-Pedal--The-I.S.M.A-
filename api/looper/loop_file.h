@@ -14,12 +14,12 @@
 #define LOOP_MAX_CHUNKS     ((LOOP_MAX_SAMPLES + LOOP_CHUNK_SAMPLES - 1U) / LOOP_CHUNK_SAMPLES)
 
 // All of these wait for the card. Main loop only. False = the card failed.
-// A loop of 0 samples means there is no loop.
-bool loop_file_open(uint32_t *samples);    // mount the card, open or create the file, read its length
-const char *loop_file_problem(void);       // why the last loop_file_open() failed, to print
-bool loop_file_write_length(uint32_t samples);
-// Any number of neighboring chunks, in one card command.
-bool loop_file_read_chunks(uint32_t first_chunk, void *data, uint32_t count);
-bool loop_file_write_chunks(uint32_t first_chunk, const void *data, uint32_t count);
+// A loop of 0 samples means there is no loop in that slot.
+bool loop_file_open(uint32_t samples[LOOPER_SLOT_COUNT]);    // mount the card, open or create all slot files
+const char *loop_file_problem(void);                         // why the last loop_file_open() failed, to print
+bool loop_file_write_slot_length(int slot, uint32_t samples);
+// Any number of neighboring chunks in a slot, in one card command.
+bool loop_file_read_slot_chunks(int slot, uint32_t first_chunk, void *data, uint32_t count);
+bool loop_file_write_slot_chunks(int slot, uint32_t first_chunk, const void *data, uint32_t count);
 
 #endif /* LOOP_FILE_H */

@@ -142,9 +142,7 @@ static bool write_card(void)
 // The looper is writing to the card, or is about to play: leave the card to it.
 static bool looper_needs_the_card(void)
 {
-    const looper_state_t state = looper_get_state();
-    return state == LOOPER_RECORDING || state == LOOPER_OVERDUBBING ||
-           state == LOOPER_LOADING || state == LOOPER_STOPPING;
+    return looper_is_busy();
 }
 
 static void try_again_later(const char *message)

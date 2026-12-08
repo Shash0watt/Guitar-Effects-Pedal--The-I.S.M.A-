@@ -101,11 +101,15 @@ void wait_for_next_millisecond(void)
 }
 
 // --- the looper's buttons ---
-// Two footswitches and two knobs, on the Looper screen only: anywhere else the
-// footswitches turn pedals on and off (api/ui/ui.c), and their presses are left
-// for that.
-#define RECORD_KNOB     0
-#define PLAY_KNOB       1
+// All four footswitches belong to the looper while the Looper screen is open:
+//   FS1 (P0.15) previous loop   FS2 (P0.14) record / stop / layer
+//   FS3 (P0.13) play / stop     FS4 (P0.12) next loop
+// Anywhere else the footswitches turn pedals on and off (api/ui/ui.c).
+// Knobs on the Looper screen are menu/housekeeping only (api/ui/screens/looper.c).
+static bool prev_footswitch_was_pressed(void)
+{
+    return ui_looper_screen_is_open() && button_was_pressed(LOOPER_PREV_BUTTON);
+}
 
 static bool record_footswitch_was_pressed(void)
 {
@@ -117,14 +121,9 @@ static bool play_footswitch_was_pressed(void)
     return ui_looper_screen_is_open() && button_was_pressed(LOOPER_PLAY_BUTTON);
 }
 
-static bool record_was_pressed(void)
+static bool next_footswitch_was_pressed(void)
 {
-    return record_footswitch_was_pressed() || (ui_looper_screen_is_open() && encoder_was_pressed(RECORD_KNOB));
-}
-
-static bool play_was_pressed(void)
-{
-    return play_footswitch_was_pressed() || (ui_looper_screen_is_open() && encoder_was_pressed(PLAY_KNOB));
+    return ui_looper_screen_is_open() && button_was_pressed(LOOPER_NEXT_BUTTON);
 }
 
 // The presses that have to happen on time: ending a recording, which sets the
@@ -135,12 +134,12 @@ static void handle_urgent_buttons(void)
     switch (looper_get_state())
     {
         case LOOPER_RECORDING:
-            if (record_was_pressed()) { looper_finish_recording(); }
-            if (play_was_pressed())   { looper_finish_and_play(); }
+            if (record_footswitch_was_pressed()) { looper_finish_and_play(); }
+            if (play_footswitch_was_pressed())   { looper_finish_and_play(); }
             break;
         case LOOPER_PLAYING:
         case LOOPER_OVERDUBBING:
-            if (record_was_pressed()) { looper_toggle_overdub(); }
+            if (record_footswitch_was_pressed()) { looper_toggle_overdub(); }
             break;
         default:
             break;
@@ -156,11 +155,12 @@ void PendSV_Handler(void)
     handle_urgent_buttons();
 }
 
-// The knobs' presses that aren't urgent reach the looper through its screen.
 void handle_buttons(void)
 {
+    if (prev_footswitch_was_pressed())   { looper_prev_slot(); }
     if (record_footswitch_was_pressed()) { looper_record_or_layer(); }
     if (play_footswitch_was_pressed())   { looper_toggle_play(); }
+    if (next_footswitch_was_pressed())   { looper_next_slot(); }
 }
 
 bool status_tick_is_due(void)
@@ -212,17 +212,28 @@ static bool loop_has_just_started(void)
     return looper_get_position() * looper_get_length_seconds() < LOOP_FLASH_SECONDS;
 }
 
-// LED1 belongs to the looper while it is doing something.
+// LED1 belongs to the looper while any track is active.
 static bool led1_is_on(void)
 {
-    switch (looper_get_state())
+    bool any_loading = false;
+    bool any_playing = false;
+    for (int slot = 0; slot < (int)LOOPER_SLOT_COUNT; slot++)
     {
-        case LOOPER_RECORDING:
-        case LOOPER_OVERDUBBING:  return true;
-        case LOOPER_LOADING:      return blink_is_on(1);  // 10 Hz
-        case LOOPER_PLAYING:      return loop_has_just_started();
-        default:                  return test_mode_led_is_on();
+        switch (looper_get_slot_state(slot))
+        {
+            case LOOPER_RECORDING:
+            case LOOPER_OVERDUBBING: return true;
+            case LOOPER_LOADING:     any_loading = true; break;
+            case LOOPER_PLAYING:     any_playing = true; break;
+            default:                 break;
+        }
     }
+    if (any_loading) { return blink_is_on(1); }     // 10 Hz
+    if (any_playing)
+    {
+        return (looper_get_state() == LOOPER_PLAYING) ? loop_has_just_started() : blink_is_on(4);
+    }
+    return test_mode_led_is_on();
 }
 
 void update_led_strip(void)

@@ -46,10 +46,17 @@
 #define LINK_MAP_ENTRIES  4U
 #define FIRST_CLUSTER     2U      // entry: where the piece starts
 
+static const char *const SLOT_FILES[LOOPER_SLOT_COUNT] = {
+    LOOPER_FILE,
+    "looper/loop2.wav",
+    "looper/loop3.wav",
+    "looper/loop4.wav",
+};
+
 static FATFS filesystem;
 static FIL file;
 static DWORD link_map[LINK_MAP_ENTRIES];
-static LBA_t first_sector;        // of the file, on the card
+static LBA_t slot_first_sector[LOOPER_SLOT_COUNT];   // first sector of each slot's WAV file
 static uint8_t head[SECTOR];      // the first sector of the header
 static uint8_t tail[SECTOR];      // and the last
 static const char *problem = "";
@@ -163,71 +170,105 @@ static bool write_at(uint32_t offset, const void *data, uint32_t bytes)
            f_write(&file, data, bytes, &done) == FR_OK && done == bytes;
 }
 
-static bool build_link_map(void)
+static bool build_link_map(LBA_t *sector_out)
 {
     link_map[0] = LINK_MAP_ENTRIES;
     file.cltbl = link_map;
     if (f_lseek(&file, CREATE_LINKMAP) == FR_OK)
     {
         // Clusters are numbered from 2, starting where the data area does.
-        first_sector = filesystem.database + (LBA_t)filesystem.csize * (link_map[FIRST_CLUSTER] - 2U);
+        *sector_out = filesystem.database + (LBA_t)filesystem.csize * (link_map[FIRST_CLUSTER] - 2U);
         return true;
     }
     file.cltbl = NULL;
     return false;
 }
 
-static bool open_existing(uint32_t *samples)
+static bool open_existing_slot(int slot, uint32_t *samples)
 {
-    if (f_open(&file, LOOPER_FILE, FA_OPEN_EXISTING | FA_READ | FA_WRITE) != FR_OK) { return false; }
-    if (f_size(&file) == FILE_BYTES && build_link_map() &&
-        read_at(0, head, SECTOR) && read_at(TAIL_START, tail, SECTOR) && parse_header(samples))
+    if (f_open(&file, SLOT_FILES[slot], FA_OPEN_EXISTING | FA_READ | FA_WRITE) != FR_OK) { return false; }
+    LBA_t sector = 0;
+    bool ok = f_size(&file) == FILE_BYTES && build_link_map(&sector) &&
+              read_at(0, head, SECTOR) && read_at(TAIL_START, tail, SECTOR) && parse_header(samples);
+    f_close(&file);
+    if (ok) { slot_first_sector[slot] = sector; }
+    return ok;
+}
+
+static bool create_new_slot(int slot, uint32_t *samples)
+{
+    const char *path = SLOT_FILES[slot];
+    // For slot 0, a loop.wav that isn't ours (copied onto the card, or edited on
+    // a computer) is kept as old.wav instead of being overwritten.
+    if (f_stat(path, NULL) == FR_OK)
     {
+        if (slot == 0)
+        {
+            f_unlink(LOOPER_OLD_FILE);
+            FRESULT renamed = f_rename(path, LOOPER_OLD_FILE);
+            if (renamed != FR_OK) { return failed("could not rename the old loop.wav", renamed); }
+        }
+        else
+        {
+            f_unlink(path);
+        }
+    }
+    FRESULT opened = f_open(&file, path, FA_CREATE_NEW | FA_READ | FA_WRITE);
+    if (opened != FR_OK) { return failed("could not create looper slot file", opened); }
+
+    *samples = 0;
+    LBA_t sector = 0;
+    FRESULT expanded = f_expand(&file, FILE_BYTES, 1);
+    bool ok = false;
+    if (expanded == FR_OK && build_link_map(&sector))
+    {
+        build_header(0);
+        ok = write_at(0, head, SECTOR) && write_at(TAIL_START, tail, SECTOR) && f_sync(&file) == FR_OK;
+    }
+    if (ok && f_close(&file) == FR_OK)
+    {
+        slot_first_sector[slot] = sector;
         return true;
     }
+
+    failed("could not make room for looper slot file", expanded);      // e.g. the card is full
     f_close(&file);
+    f_unlink(path);
     return false;
 }
 
-static bool create_new(uint32_t *samples)
+bool loop_file_open(uint32_t samples[LOOPER_SLOT_COUNT])
 {
-    // A loop.wav that isn't ours (copied onto the card, or edited on a
-    // computer) is kept as old.wav instead of being overwritten.
-    if (f_stat(LOOPER_FILE, NULL) == FR_OK)
+    for (int slot = 0; slot < (int)LOOPER_SLOT_COUNT; slot++)
     {
-        f_unlink(LOOPER_OLD_FILE);
-        FRESULT renamed = f_rename(LOOPER_FILE, LOOPER_OLD_FILE);
-        if (renamed != FR_OK) { return failed("could not rename the old loop.wav", renamed); }
+        samples[slot] = 0;
+        slot_first_sector[slot] = 0;
     }
-    FRESULT opened = f_open(&file, LOOPER_FILE, FA_CREATE_NEW | FA_READ | FA_WRITE);
-    if (opened != FR_OK) { return failed("could not create looper/loop.wav", opened); }
-
-    *samples = 0;
-    FRESULT expanded = f_expand(&file, FILE_BYTES, 1);
-    if (expanded == FR_OK && build_link_map() && loop_file_write_length(0)) { return true; }
-
-    failed("could not make room for looper/loop.wav", expanded);      // e.g. the card is full
-    f_close(&file);
-    f_unlink(LOOPER_FILE);
-    return false;
-}
-
-bool loop_file_open(uint32_t *samples)
-{
-    *samples = 0;
     FRESULT result = f_mount(&filesystem, "", 1);      // also starts the card
     if (result != FR_OK) { return failed("could not read the SD card", result); }
 
     result = f_mkdir(LOOPER_DIR);
     if (result != FR_OK && result != FR_EXIST) { return failed("could not create the looper folder", result); }
 
-    return open_existing(samples) || create_new(samples);
+    for (int slot = 0; slot < (int)LOOPER_SLOT_COUNT; slot++)
+    {
+        if (!open_existing_slot(slot, &samples[slot]) && !create_new_slot(slot, &samples[slot]))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
-bool loop_file_write_length(uint32_t samples)
+bool loop_file_write_slot_length(int slot, uint32_t samples)
 {
+    if (slot < 0 || slot >= (int)LOOPER_SLOT_COUNT) { return false; }
+    LBA_t base = slot_first_sector[slot];
+    if (base == 0) { return false; }
     build_header(samples);
-    return write_at(0, head, SECTOR) && write_at(TAIL_START, tail, SECTOR) && f_sync(&file) == FR_OK;
+    return disk_write(filesystem.pdrv, head, base, 1) == RES_OK &&
+           disk_write(filesystem.pdrv, tail, base + TAIL_START / SECTOR, 1) == RES_OK &&
+           disk_ioctl(filesystem.pdrv, CTRL_SYNC, NULL) == RES_OK;
 }
 
 
@@ -243,19 +284,21 @@ static bool chunks_are_in_file(uint32_t first_chunk, uint32_t count)
     return first_chunk < LOOP_MAX_CHUNKS && count <= LOOP_MAX_CHUNKS - first_chunk;
 }
 
-static LBA_t sector_of_chunk(uint32_t chunk)
+static LBA_t sector_of_chunk(int slot, uint32_t chunk)
 {
-    return first_sector + HEADER_BYTES / SECTOR + chunk * SECTORS_PER_CHUNK;
+    return slot_first_sector[slot] + HEADER_BYTES / SECTOR + chunk * SECTORS_PER_CHUNK;
 }
 
-bool loop_file_read_chunks(uint32_t first_chunk, void *data, uint32_t count)
+bool loop_file_read_slot_chunks(int slot, uint32_t first_chunk, void *data, uint32_t count)
 {
-    return chunks_are_in_file(first_chunk, count) &&
-           disk_read(filesystem.pdrv, data, sector_of_chunk(first_chunk), count * SECTORS_PER_CHUNK) == RES_OK;
+    return slot >= 0 && slot < (int)LOOPER_SLOT_COUNT && slot_first_sector[slot] != 0 &&
+           chunks_are_in_file(first_chunk, count) &&
+           disk_read(filesystem.pdrv, data, sector_of_chunk(slot, first_chunk), count * SECTORS_PER_CHUNK) == RES_OK;
 }
 
-bool loop_file_write_chunks(uint32_t first_chunk, const void *data, uint32_t count)
+bool loop_file_write_slot_chunks(int slot, uint32_t first_chunk, const void *data, uint32_t count)
 {
-    return chunks_are_in_file(first_chunk, count) &&
-           disk_write(filesystem.pdrv, data, sector_of_chunk(first_chunk), count * SECTORS_PER_CHUNK) == RES_OK;
+    return slot >= 0 && slot < (int)LOOPER_SLOT_COUNT && slot_first_sector[slot] != 0 &&
+           chunks_are_in_file(first_chunk, count) &&
+           disk_write(filesystem.pdrv, data, sector_of_chunk(slot, first_chunk), count * SECTORS_PER_CHUNK) == RES_OK;
 }

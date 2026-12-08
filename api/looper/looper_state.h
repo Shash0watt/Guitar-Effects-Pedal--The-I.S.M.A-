@@ -6,6 +6,7 @@
 
 #define LOOPER_MAX_SECONDS   32U
 #define LOOPER_MIN_SECONDS   1U
+#define LOOPER_SLOT_COUNT    4U
 
 typedef enum {
     LOOPER_NO_CARD,       // no usable card. Record and play try it again

@@ -85,7 +85,9 @@ static void read_encoders(void)
 // The looper's footswitches, on its screen, are handled in main_helpers.c.
 static bool is_for_the_looper(int button)
 {
-    return ui_looper_screen_is_open() && (button == LOOPER_RECORD_BUTTON || button == LOOPER_PLAY_BUTTON);
+    return ui_looper_screen_is_open() &&
+           (button == LOOPER_PREV_BUTTON || button == LOOPER_RECORD_BUTTON ||
+            button == LOOPER_PLAY_BUTTON || button == LOOPER_NEXT_BUTTON);
 }
 
 static void read_footswitches(void)
@@ -129,10 +131,18 @@ static void update_looper(void)
     case LOOPER_ACTION_RECORD_OR_LAYER: looper_record_or_layer(); break;
     case LOOPER_ACTION_TOGGLE_PLAY:     looper_toggle_play();     break;
     case LOOPER_ACTION_ERASE:           looper_clear();           break;
+    case LOOPER_ACTION_ERASE_ALL:       looper_clear_all();       break;
     default: break;
     }
     looper_set_level((float)pb.looper.volume_percent / 100.0f);
-    pb_set_looper(looper_get_state(), looper_get_position_seconds(), looper_get_length_seconds());
+    uint8_t occupied_mask = 0;
+    looper_state_t slot_states[LOOPER_SLOT_COUNT];
+    for (int slot = 0; slot < (int)LOOPER_SLOT_COUNT; slot++) {
+        if (looper_slot_has_loop(slot)) { occupied_mask |= (uint8_t)(1U << slot); }
+        slot_states[slot] = looper_get_slot_state(slot);
+    }
+    pb_set_looper(looper_get_state(), looper_get_position_seconds(), looper_get_length_seconds(),
+                  looper_get_slot(), occupied_mask, slot_states);
     if (wanted == LOOPER_ACTION_RECORD_OR_LAYER && pb.looper.state == LOOPER_NO_CARD) {
         pb_toast("NO USABLE SD CARD", 2000);
     }

@@ -443,16 +443,27 @@ void pb_factory_reset(void)
 void pb_looper_do(looper_action_t action)
 {
     pb.looper.erase_armed_until = 0;
+    pb.looper.erase_all_armed_until = 0;
     pb.looper.wanted = action;
 }
 
 bool pb_looper_erase_is_armed(void) { return now() < pb.looper.erase_armed_until; }
+bool pb_looper_erase_all_is_armed(void) { return now() < pb.looper.erase_all_armed_until; }
 
 void pb_looper_erase(void)
 {
     if (pb.looper.loop_seconds <= 0.0f) { return; }
+    pb.looper.erase_all_armed_until = 0;
     if (pb_looper_erase_is_armed()) { pb_looper_do(LOOPER_ACTION_ERASE); }
     else                            { pb.looper.erase_armed_until = now() + ERASE_ARM_MS; }
+}
+
+void pb_looper_erase_all(void)
+{
+    if (pb.looper.occupied_mask == 0U && pb.looper.loop_seconds <= 0.0f) { return; }
+    pb.looper.erase_armed_until = 0;
+    if (pb_looper_erase_all_is_armed()) { pb_looper_do(LOOPER_ACTION_ERASE_ALL); }
+    else                                { pb.looper.erase_all_armed_until = now() + ERASE_ARM_MS; }
 }
 
 void pb_change_looper_volume(int dir)
@@ -460,11 +471,21 @@ void pb_change_looper_volume(int dir)
     pb.looper.volume_percent = clamp_int(pb.looper.volume_percent + dir * LOOPER_VOLUME_STEP, 0, 100);
 }
 
-void pb_set_looper(looper_state_t state, float position_seconds, float loop_seconds)
+void pb_set_looper(looper_state_t state, float position_seconds, float loop_seconds,
+                   int slot, uint8_t occupied_mask,
+                   const looper_state_t slot_states[LOOPER_SLOT_COUNT])
 {
+    if (pb.looper.slot != slot) { pb.looper.erase_armed_until = 0; }
     pb.looper.state = state;
     pb.looper.position_seconds = position_seconds;
     pb.looper.loop_seconds = loop_seconds;
+    pb.looper.slot = slot;
+    pb.looper.occupied_mask = occupied_mask;
+    if (slot_states != NULL) {
+        for (int i = 0; i < (int)LOOPER_SLOT_COUNT; i++) {
+            pb.looper.slot_states[i] = slot_states[i];
+        }
+    }
 }
 
 void pb_set_levels(float input_level, float output_level, bool clipped)

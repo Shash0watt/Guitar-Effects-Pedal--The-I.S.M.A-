@@ -110,7 +110,13 @@ extern const setting_info_t SETTINGS[SETTING_COUNT];
 extern const char *const TEST_SIGNAL_NAMES[TEST_SIGNAL_COUNT];   // "OFF", "1 kHz TONE", "MUTE"
 
 // What the Looper screen can ask for. The firmware carries it out and clears it.
-typedef enum { LOOPER_ACTION_NONE, LOOPER_ACTION_RECORD_OR_LAYER, LOOPER_ACTION_TOGGLE_PLAY, LOOPER_ACTION_ERASE } looper_action_t;
+typedef enum {
+    LOOPER_ACTION_NONE,
+    LOOPER_ACTION_RECORD_OR_LAYER,
+    LOOPER_ACTION_TOGGLE_PLAY,
+    LOOPER_ACTION_ERASE,
+    LOOPER_ACTION_ERASE_ALL,
+} looper_action_t;
 
 typedef struct { screen_id_t screen; const char *label; } menu_item_t;
 #define MENU_ITEM_COUNT 6
@@ -165,12 +171,16 @@ typedef struct {
     } system;
 
     struct {
-        looper_state_t state;       // this and the times: copied from the looper by the firmware
-        float position_seconds;     // through the recording or the loop
-        float loop_seconds;         // 0 = no loop
+        looper_state_t state;                       // selected slot's state
+        looper_state_t slot_states[LOOPER_SLOT_COUNT];  // live state of every slot
+        float position_seconds;                     // through the selected slot's recording or loop
+        float loop_seconds;                         // 0 = no loop in selected slot
+        int slot;                                   // selected loop slot, 0..LOOPER_SLOT_COUNT - 1
+        uint8_t occupied_mask;                      // bit i = 1 when slot i holds a loop
         int volume_percent;
         looper_action_t wanted;
         uint32_t erase_armed_until;
+        uint32_t erase_all_armed_until;
     } looper;
 
     struct {
@@ -235,10 +245,14 @@ void pb_change_test_signal(int dir);
 void pb_factory_reset(void);            // first call arms it for 3 s, a second call resets
 
 void pb_looper_do(looper_action_t action);
-void pb_looper_erase(void);             // first call arms it for 3 s, a second call erases
+void pb_looper_erase(void);             // first call arms it for 3 s, a second call erases current slot
 bool pb_looper_erase_is_armed(void);
+void pb_looper_erase_all(void);         // first call arms it for 3 s, a second call erases all slots
+bool pb_looper_erase_all_is_armed(void);
 void pb_change_looper_volume(int dir);
-void pb_set_looper(looper_state_t state, float position_seconds, float loop_seconds);  // by the firmware
+void pb_set_looper(looper_state_t state, float position_seconds, float loop_seconds,
+                   int slot, uint8_t occupied_mask,
+                   const looper_state_t slot_states[LOOPER_SLOT_COUNT]);  // by the firmware
 
 // Called by the firmware every 50 ms.
 void pb_set_levels(float input_level, float output_level, bool clipped);   // levels 0..1
