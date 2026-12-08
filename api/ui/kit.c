@@ -7,7 +7,26 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize ("O2")
+#endif
+
 const float KNOB_X[4] = { 60.0f, 180.0f, 300.0f, 420.0f };
+
+// Precomputed (sin, -cos) unit vectors for the 11 dial tick angles (-135..+135 deg).
+static const float DIAL_TICK_DIR[11][2] = {
+    { -0.7071068f, +0.7071068f },  // -135 deg
+    { -0.9510565f, +0.3090170f },  // -108 deg
+    { -0.9876883f, -0.1564345f },  // -81 deg
+    { -0.8090170f, -0.5877853f },  // -54 deg
+    { -0.4539905f, -0.8910065f },  // -27 deg
+    { +0.0000000f, -1.0000000f },  // +0 deg
+    { +0.4539905f, -0.8910065f },  // +27 deg
+    { +0.8090170f, -0.5877853f },  // +54 deg
+    { +0.9876883f, -0.1564345f },  // +81 deg
+    { +0.9510565f, +0.3090170f },  // +108 deg
+    { +0.7071068f, +0.7071068f },  // +135 deg
+};
 
 // The board strip's horizontal layout (the vertical numbers are in kit.h).
 #define BOARD_LEFT      12.0f
@@ -111,20 +130,66 @@ void kit_draw_header(const char *const *crumbs, int count)
     kit_draw_toast();
 }
 
-static void draw_soft_key_line(float cx, float y, bool is_turn, const char *text, bool highlight)
+static float measure_soft_key_line(const char *text, float max_width, const font_t *font, float icon_w,
+                                   float *out_spacing, char *fitted, size_t size)
 {
-    const float text_width = gfx_measure(text, &font_small, 1.0f);
-    const float left = cx - (text_width + 14) / 2;
+    const float avail = max_width - icon_w;
+    float spacing = font == &font_mid ? 0.6f : 0.8f;
+    if (gfx_measure(text, font, spacing) > avail) { spacing = 0.0f; }
+    kit_fit_text(text, avail, font, spacing, fitted, size);
+    *out_spacing = spacing;
+    return icon_w + gfx_measure(fitted, font, spacing);
+}
+
+static void draw_soft_key_line(float left, float y, bool is_turn, bool large, const font_t *font,
+                               const char *fitted, float spacing, bool highlight)
+{
+    const float outer_r = large ? 5.8f : 4.8f;
+    const float inner_r = large ? 3.5f : 2.9f;
+    const float cx = left + outer_r + 0.4f;
+    const float text_x = left + (large ? 16.0f : 14.0f);
+
     if (is_turn) {
-        gfx_ring(left + 5, y, 5, 3, -60, 200, COLOR_MUTED);
-        const float arrow[3][2] = { { left + 6, y - 7 }, { left + 11, y - 4 }, { left + 6, y - 1 } };
+        // gfx_ring angles run clockwise from 12 o'clock (0 deg). Sweep from 75 deg
+        // (lower-right) around bottom and left to 355 deg (top), with the arrowhead
+        // at 12 o'clock pointing clockwise into the open upper-right gap.
+        gfx_ring(cx, y, outer_r, inner_r, 75.0f, 355.0f, COLOR_MUTED);
+        const float mid_r = (outer_r + inner_r) * 0.5f;
+        const float ah = large ? 3.0f : 2.5f;
+        const float aw = large ? 4.4f : 3.7f;
+        const float arrow[3][2] = {
+            { cx - 0.6f, y - mid_r - ah },
+            { cx - 0.6f + aw, y - mid_r },
+            { cx - 0.6f, y - mid_r + ah },
+        };
         gfx_polygon(arrow, 3, COLOR_MUTED);
     } else {
-        gfx_circle(left + 5, y, 5, COLOR_MUTED);
-        gfx_circle(left + 5, y, 2, COLOR_BACKGROUND);
+        gfx_circle(cx, y, outer_r - 0.2f, COLOR_MUTED);
+        gfx_circle(cx, y, large ? 2.5f : 2.0f, COLOR_BACKGROUND);
     }
-    gfx_text(text, left + 14, y, TEXT_STYLE(font_small, highlight ? COLOR_AMBER : COLOR_LABEL,
-                                            .baseline = BASELINE_MIDDLE, .letter_spacing = 1));
+    gfx_text(fitted, text_x, y,
+             (text_style_t){ .font = font, .color = highlight ? COLOR_AMBER : COLOR_LABEL,
+                             .baseline = BASELINE_MIDDLE, .letter_spacing = spacing });
+}
+
+// Large 28x28 2x2 knob-quadrant badge (0=TL, 1=TR, 2=BL, 3=BR) so each
+// 1x4 soft-key slot is unmistakable from standing height.
+static void draw_quad_badge(float x, float y, int active_knob, bool active, bool highlight)
+{
+    const rgb_t edge = !active ? COLOR_HAIRLINE : (highlight ? COLOR_AMBER_DIM : COLOR_PANEL_EDGE);
+    const rgb_t bg = active ? COLOR_PANEL : COLOR_BACKGROUND;
+    gfx_round_rect(x, y, 28, 28, 6, edge);
+    gfx_round_rect(x + 1, y + 1, 26, 26, 5, bg);
+
+    for (int i = 0; i < 4; i++) {
+        const float cx = x + ((i & 1) ? 20.0f : 8.0f);
+        const float cy = y + (((i >> 1) & 1) ? 20.0f : 8.0f);
+        if (i == active_knob) {
+            gfx_circle(cx, cy, 4.6f, active ? COLOR_AMBER : COLOR_DIM);
+        } else {
+            gfx_circle(cx, cy, 3.6f, active ? COLOR_DIM : COLOR_HAIRLINE);
+        }
+    }
 }
 
 void kit_draw_soft_keys(const soft_key_t *const keys[4])
@@ -133,16 +198,39 @@ void kit_draw_soft_keys(const soft_key_t *const keys[4])
     gfx_rect(0, 284, GFX_WIDTH, 1, COLOR_HAIRLINE);
     for (int index = 0; index < 4; index++) {
         const soft_key_t *key = keys[index];
-        const float cx = KNOB_X[index];
-        if (index) { gfx_rect((float)index * 120, 290, 1, 24, COLOR_HAIRLINE); }
+        const float cell_x = (float)index * 120.0f;
+        if (index) { gfx_rect(cell_x, 288, 1, 28, COLOR_HAIRLINE); }
+
+        // Quadrant badge occupies cell_x + 5 .. cell_x + 33; center the action block
+        // in the remaining 87 px between the badge (cell_x + 33) and next cell (cell_x + 120).
+        draw_quad_badge(cell_x + 5.0f, 288.0f, index, key != NULL, key && key->highlight);
+
+        const float area_cx = cell_x + 76.5f;
+        const float max_width = 81.0f;
         if (!key) {
-            gfx_text(GLYPH_EMDASH, cx, 302, TEXT_STYLE(font_small, COLOR_DIM, .align = ALIGN_CENTER, .baseline = BASELINE_MIDDLE));
+            gfx_text(GLYPH_EMDASH, area_cx, 302.0f,
+                     TEXT_STYLE(font_mid, COLOR_DIM, .align = ALIGN_CENTER, .baseline = BASELINE_MIDDLE));
             continue;
         }
+
         const int lines = (key->turn ? 1 : 0) + (key->press ? 1 : 0);
+        // Single-line keys step up to font_mid (16 px) + larger 12 px icon whenever they fit.
+        const bool try_large = (lines == 1);
+        const char *single_text = key->turn ? key->turn : key->press;
+        const bool use_large = try_large && (16.0f + gfx_measure(single_text, &font_mid, 0.0f) <= max_width);
+        const font_t *font = use_large ? &font_mid : &font_small;
+        const float icon_w = use_large ? 16.0f : 14.0f;
+
+        char turn_fit[24], press_fit[24];
+        float turn_spacing = 0.8f, press_spacing = 0.8f;
+        const float turn_w = key->turn ? measure_soft_key_line(key->turn, max_width, font, icon_w, &turn_spacing, turn_fit, sizeof(turn_fit)) : 0.0f;
+        const float press_w = key->press ? measure_soft_key_line(key->press, max_width, font, icon_w, &press_spacing, press_fit, sizeof(press_fit)) : 0.0f;
+        const float block_w = fmaxf(turn_w, press_w);
+        const float block_left = area_cx - block_w / 2.0f;
+
         int line = 0;
-        if (key->turn)  { draw_soft_key_line(cx, lines == 1 ? 302.0f : 294.0f + 16.0f * (float)line++, true, key->turn, key->highlight); }
-        if (key->press) { draw_soft_key_line(cx, lines == 1 ? 302.0f : 294.0f + 16.0f * (float)line++, false, key->press, key->highlight); }
+        if (key->turn)  { draw_soft_key_line(block_left, lines == 1 ? 302.0f : 293.5f + 17.0f * (float)line++, true, use_large, font, turn_fit, turn_spacing, key->highlight); }
+        if (key->press) { draw_soft_key_line(block_left, lines == 1 ? 302.0f : 293.5f + 17.0f * (float)line++, false, use_large, font, press_fit, press_spacing, key->highlight); }
     }
 }
 
@@ -376,12 +464,11 @@ board_layout_t kit_draw_board(board_options_t options)
 
 void kit_draw_dial(float cx, float cy, float fraction, rgb_t pointer_color, float radius)
 {
+    const float r0 = radius + 4.0f, r1 = radius + 8.0f;
     for (int tick = 0; tick <= 10; tick++) {
-        const float angle = kit_knob_angle((float)tick / 10.0f);
-        float x0, y0, x1, y1;
-        kit_point_at(cx, cy, radius + 4, angle, &x0, &y0);
-        kit_point_at(cx, cy, radius + 8, angle, &x1, &y1);
-        gfx_line(x0, y0, x1, y1, 2, tick == 0 || tick == 10 ? COLOR_TICK_END : COLOR_TICK);
+        const float ux = DIAL_TICK_DIR[tick][0], uy = DIAL_TICK_DIR[tick][1];
+        gfx_line(cx + r0 * ux, cy + r0 * uy, cx + r1 * ux, cy + r1 * uy,
+                 2, tick == 0 || tick == 10 ? COLOR_TICK_END : COLOR_TICK);
     }
     gfx_circle(cx, cy, radius, COLOR_DIAL_RIM);
     gfx_circle(cx, cy, radius - 2, COLOR_DIAL_SKIRT);

@@ -191,13 +191,14 @@ static void draw_help_line(selectable_row_t row) {
 }
 
 void screen_system_draw(void) {
-    static const char *const crumbs[] = { "MENU", "SYSTEM" };
+    static const char *const crumbs[] = { "MENU", "SETTINGS", "SYSTEM" };
     static const soft_key_t select_key = { .turn = "SELECT" };
     static const soft_key_t change_key = { .turn = "CHANGE" };
+    static const soft_key_t settings_key = { .press = "SETTINGS" };
     static const soft_key_t back_key = { .press = "BACK" };
     const selectable_row_t row = selected_row();
 
-    kit_draw_header(crumbs, 2);
+    kit_draw_header(crumbs, 3);
     draw_info_row(0, "FIRMWARE", "0.4 DISPLAY");
     draw_info_row(1, "AUDIO", "I2S " GLYPH_MIDDOT " 46.9 kHz " GLYPH_MIDDOT " 24-BIT");
     draw_info_row(2, "DISPLAY", "HX8357-D " GLYPH_MIDDOT " SPI 36 MHz");
@@ -212,10 +213,10 @@ void screen_system_draw(void) {
 
     draw_help_line(row);
 
-    // Knob 2 changes the test signal, or arms and confirms the reset (amber while armed).
+    // Knob 1 changes the test signal, or arms and confirms the reset (amber while armed).
     const soft_key_t reset_key = { .press = "RESET", .highlight = reset_is_armed() };
     const soft_key_t *const soft_keys[4] = {
-        &select_key, row == ROW_TEST_SIGNAL ? &change_key : &reset_key, NULL, &back_key,
+        &select_key, row == ROW_TEST_SIGNAL ? &change_key : &reset_key, &settings_key, &back_key,
     };
     kit_draw_soft_keys(soft_keys);
 }
@@ -228,6 +229,8 @@ void screen_system_input(const pb_event_t *event) {
         pb_change_test_signal(event->dir);
     } else if (event->type == PB_EVENT_PRESS && event->knob == 1 && row == ROW_FACTORY_RESET) {
         pb_factory_reset();
+    } else if (event->type == PB_EVENT_PRESS && event->knob == 2) {
+        pb_go(SCREEN_SETTINGS);
     } else if (event->type == PB_EVENT_PRESS && event->knob == 3) {
         pb_go(SCREEN_MENU);
     }

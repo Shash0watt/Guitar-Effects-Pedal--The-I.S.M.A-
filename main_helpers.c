@@ -96,8 +96,14 @@ void start_boot_beep(void)
 // the sample counter wraps around.
 void wait_for_next_millisecond(void)
 {
-    while ((int32_t)(audio_sample_count() - next_wake_sample) < 0) { }
+    uint32_t now = audio_sample_count();
+    while ((int32_t)(now - next_wake_sample) < 0) { now = audio_sample_count(); }
     next_wake_sample += SAMPLES_PER_MILLISECOND;
+    // Re-sync after slow steps (full-screen redraw, SD read) so the main loop
+    // doesn't spin dozens of back-to-back catch-up iterations and trigger extra redraws.
+    if ((int32_t)(now - next_wake_sample) >= 0) {
+        next_wake_sample = now + SAMPLES_PER_MILLISECOND;
+    }
 }
 
 // --- the looper's buttons ---

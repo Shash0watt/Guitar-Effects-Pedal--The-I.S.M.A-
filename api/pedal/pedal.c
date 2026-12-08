@@ -132,10 +132,11 @@ __attribute__((optimize("O2")))
 static int32_t process_chain(int32_t sample)
 {
     float value = (float)sample / SAMPLE_FULL_SCALE;
-    // Feed the tuner from the dry input (before the noise gate) with +12 dB (4x)
-    // boost so quiet/decaying passive guitar notes keep full 16-bit resolution
-    // without clipping normal playing (up to -12 dBFS).
-    pitch_capture_sample((int32_t)(value * (32768.0f * 4.0f)));
+    // Feed the tuner from the dry input only while the Tuner screen is open,
+    // with +12 dB (4x) boost so quiet/decaying notes keep full 16-bit resolution.
+    if (pb.screen == SCREEN_TUNER) {
+        pitch_capture_sample((int32_t)(value * (32768.0f * 4.0f)));
+    }
     if (input_filter_active) {
         fx_gate_process(&input_gate, &value, &value, 1);
     }

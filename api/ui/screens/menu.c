@@ -20,16 +20,16 @@
 #include "../kit.h"
 #include "../../pedalboard/pedalboard.h"
 
-#define COLUMNS     4
-#define TILE_WIDTH  108
+#define COLUMNS     3
+#define TILE_WIDTH  144
 #define ROWS        2
 #define TILE_HEIGHT 112
 #define FRAME       2           // thickness of the selection frame
-#define ICON_CENTER 57          // from the top of the tile
+#define ICON_CENTER 61          // from the top of the tile
 #define STATUS_FROM_BOTTOM 15    // the status line's middle
 #define FRAME_INSET 3           // the frame's clipped corners
 
-static const float TILE_LEFT[COLUMNS] = { 12, 128, 244, 360 };
+static const float TILE_LEFT[COLUMNS] = { 16, 168, 320 };   // outer tiles line up with 16 px redraw bands
 static const float TILE_TOP[ROWS] = { 40, 160 };
 
 typedef struct { float x, y, width, height; } tile_box_t;
@@ -281,9 +281,9 @@ static void draw_tile(int index, bool selected)
     gfx_round_rect(box.x + 1, box.y + 1, box.width - 2, box.height - 2, 3, COLOR_PANEL);
 
     // Label in the top row, so it shares a redraw band with the frame's top edge.
-    gfx_text(item->label, box.x + 8, box.y + 4,
-             TEXT_STYLE(font_mid, selected ? COLOR_AMBER : COLOR_CREAM, .baseline = BASELINE_TOP,
-                        .letter_spacing = 0.8f));
+    gfx_text(item->label, box.x + 10, box.y + 3,
+             TEXT_STYLE(font_title, selected ? COLOR_AMBER : COLOR_CREAM, .baseline = BASELINE_TOP,
+                        .letter_spacing = 0.6f));
 
     draw_item_icon(item->screen, center_x, box.y + ICON_CENTER, COLOR_LABEL);
     draw_status_line(item->screen, box, center_x);
@@ -301,6 +301,7 @@ void screen_menu_draw(void)
     static const soft_key_t *const soft_keys[4] = { &select_and_open, NULL, NULL, &go_home };
 
     kit_draw_header(crumbs, 1);
+    if (pb.cursor.menu >= MENU_ITEM_COUNT) pb.cursor.menu = MENU_ITEM_COUNT - 1;
     for (int index = 0; index < MENU_ITEM_COUNT; index++) draw_tile(index, index == pb.cursor.menu);
     kit_draw_soft_keys(soft_keys);
 }

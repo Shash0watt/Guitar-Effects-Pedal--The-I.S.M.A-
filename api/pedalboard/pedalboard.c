@@ -586,7 +586,11 @@ bool pb_handle_global_input(const pb_event_t *event)
 
     switch (event->type) {
     case PB_EVENT_TURN:
-        if (event->knob == 4) { pb_change_noise_filter(event->dir); return true; }
+        if (event->knob == 4) {
+            if (pb.screen == SCREEN_BOARD) { return false; }
+            pb_change_noise_filter(event->dir);
+            return true;
+        }
         return false;
     case PB_EVENT_PRESS:
         if (event->knob == 4) {

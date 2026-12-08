@@ -4,9 +4,9 @@
 
 #define SWEEP_BOTTOM_HZ     250.0f
 #define MAX_SWEEP_OCTAVES   3.5f     /* 250 Hz .. 2.8 kHz at full depth */
-/* The coefficient needs exp2f, so it's worked out every 8th sample: 6 kHz,
- * far faster than the sweep moves. */
-#define UPDATE_EVERY        8U
+/* The coefficient needs exp2f, so it's worked out every 32nd sample: ~1.46 kHz,
+ * far faster than the LFO sweep moves. */
+#define UPDATE_EVERY        32U
 
 void fx_phaser_init(fx_phaser_t *state, float sample_rate)
 {

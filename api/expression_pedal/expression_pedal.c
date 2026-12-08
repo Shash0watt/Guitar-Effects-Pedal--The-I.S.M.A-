@@ -44,6 +44,7 @@ static int plugged_in_ms;
 
 bool expression_pedal_is_connected(void)  { return connected; }
 float expression_pedal_position(void)     { return position; }
+__attribute__((optimize("O2")))
 float expression_pedal_volume(void)       { return connected ? volume : 1.0f; }
 
 static float position_from_code(float code)

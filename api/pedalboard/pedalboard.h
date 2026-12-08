@@ -125,7 +125,7 @@ typedef enum {
 } looper_action_t;
 
 typedef struct { screen_id_t screen; const char *label; } menu_item_t;
-#define MENU_ITEM_COUNT 7
+#define MENU_ITEM_COUNT 6
 extern const menu_item_t MENU_ITEMS[MENU_ITEM_COUNT];
 
 typedef struct { const char *note; int octave; float hz; } guitar_string_t;

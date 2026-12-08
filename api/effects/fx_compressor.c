@@ -1,9 +1,9 @@
 #include "fx_compressor.h"
 
 #define COMPRESSOR_RELEASE_MS   200.0f
-/* The gain is worked out in dB (logf, powf: slow), so only every 8th sample.
- * 8 samples is 0.17 ms, far quicker than the fastest attack. */
-#define GAIN_EVERY_SAMPLES      8U
+/* The gain is worked out in dB (log10f, powf: slow on M4F), so only every 32nd
+ * sample (~0.68 ms = 1.46 kHz, still >14x faster than the fastest attack). */
+#define GAIN_EVERY_SAMPLES      32U
 #define GAIN_GLIDE_HZ           400.0f  /* smooths the steps between computations */
 
 static float coefficient_for_ms(float ms, float sample_rate)

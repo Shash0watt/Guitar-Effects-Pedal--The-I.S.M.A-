@@ -143,8 +143,9 @@ void screen_settings_draw(void) {
     static const char *const crumbs[] = { "MENU", "SETTINGS" };
     static const soft_key_t select_key = { .turn = "SELECT" };
     static const soft_key_t value_key = { .turn = "VALUE" };
+    static const soft_key_t system_key = { .press = "SYSTEM" };
     static const soft_key_t back_key = { .turn = "VALUE", .press = "BACK" };
-    static const soft_key_t *const soft_keys[4] = { &select_key, &value_key, NULL, &back_key };
+    static const soft_key_t *const soft_keys[4] = { &select_key, &value_key, &system_key, &back_key };
     const int cursor = clamp_int(pb.cursor.settings, 0, SETTING_COUNT - 1);
 
     kit_draw_header(crumbs, 2);
@@ -158,6 +159,8 @@ void screen_settings_input(const pb_event_t *event) {
         pb.cursor.settings = clamp_int(pb.cursor.settings + event->dir, 0, SETTING_COUNT - 1);
     } else if (event->type == PB_EVENT_TURN && (event->knob == 1 || event->knob == 3)) {
         pb_change_setting(pb.cursor.settings, event->dir);
+    } else if (event->type == PB_EVENT_PRESS && event->knob == 2) {
+        pb_go(SCREEN_SYSTEM);
     } else if (event->type == PB_EVENT_PRESS && event->knob == 3) {
         pb_go(SCREEN_MENU);
     }
