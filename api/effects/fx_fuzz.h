@@ -19,17 +19,23 @@
 
 #include <stdint.h>
 
+#include "fx_biquad.h"
 #include "fx_common.h"
 
 typedef struct {
+    fx_biquad_coefficients_t low_cut;       /* 2-pole pre-clipping high-pass */
+    fx_biquad_state_t low_cut_state;
+    float prev_in;                          /* previous sample for 2x oversampled clipping */
     float dc_state;
     float dc_coefficient;
-    float low_state;          /* the tone's low-pass */
+    float low_state;                        /* the tone's low-pass */
     float low_coefficient;
-    float high_state;         /* the low-pass inside the tone's high-pass */
+    float high_state;                       /* the low-pass inside the tone's high-pass */
     float high_coefficient;
+    fx_biquad_coefficients_t cab_lpf;       /* 2-pole cab-style top-end rolloff */
+    fx_biquad_state_t cab_lpf_state;
     fx_smoothed_t fuzz_gain;
-    fx_smoothed_t tone;       /* 0 = all low-pass, 1 = all high-pass */
+    fx_smoothed_t tone;                     /* 0 = all low-pass, 1 = all high-pass */
     fx_smoothed_t level_gain;
 } fx_fuzz_t;
 

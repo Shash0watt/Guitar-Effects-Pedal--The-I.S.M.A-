@@ -21,6 +21,8 @@
 
 typedef struct {
     float sample_rate;
+    float sidechain_lp;      /* low-pass state for the detector's high-pass filter */
+    float sidechain_coeff;   /* cutoff coefficient for the detector high-pass */
     float level;             /* the level follower's output */
     float gain;              /* 0 = closed, 1 = open */
     float open_threshold;    /* as a multiplier, not dB */
@@ -29,6 +31,8 @@ typedef struct {
     float open_coefficient;  /* ... and toward 1 */
     float level_rise;        /* how fast the follower catches a louder input */
     float level_fall;
+    uint16_t hold_samples;      /* samples to stay open after falling below close_threshold */
+    uint16_t hold_samples_left;
     uint8_t is_open;
 } fx_gate_t;
 

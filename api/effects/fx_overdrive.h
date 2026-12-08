@@ -22,14 +22,17 @@
 #define OVERDRIVE_LEVEL_MIN_DB -20.0f
 #define OVERDRIVE_LEVEL_MAX_DB 0.0f
 #define OVERDRIVE_TONE_MIN_HZ 700.0f
-#define OVERDRIVE_TONE_MAX_HZ 10000.0f
+#define OVERDRIVE_TONE_MAX_HZ 6500.0f
 
 typedef struct {
-    fx_smoothed_t drive_gain; /* multiplier before the clipper, glides on change */
+    fx_smoothed_t drive_gain;  /* multiplier before the clipper, glides on change */
     fx_smoothed_t tone_amount; /* how much of each new sample the tone filter lets in (0..1) */
+    float low_cut_state;       /* pre-clipping high-pass low-pass state */
+    float low_cut;             /* pre-clipping high-pass coefficient */
+    float prev_in;             /* previous sample for 2x oversampled clipping */
     float tone_output;         /* the tone filter's previous answer */
     float sample_rate;
-    fx_smoothed_t level_gain; /* multiplier after the clipper, glides on change */
+    fx_smoothed_t level_gain;  /* multiplier after the clipper, glides on change */
 } fx_overdrive_t;
 
 void fx_overdrive_init(fx_overdrive_t *state, float sample_rate);

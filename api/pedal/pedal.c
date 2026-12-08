@@ -21,6 +21,7 @@
 // reach about 1.1 s. A pedal that finds no memory left passes the sound
 // through.
 #include "../board.h"
+#include "../effects/fx_biquad.h"
 #include "../effects/fx_boost.h"
 #include "../effects/fx_chorus.h"
 #include "../effects/fx_compressor.h"
@@ -76,6 +77,24 @@ static fx_smoothed_t output_gain;
 static fx_smoothed_t expression_gain;
 static int applied_test_signal = TEST_SIGNAL_OFF;
 
+#if AUDIO_INPUT_HUM_FILTER
+// Front-end input conditioning: removes sub-bass rumble and 60/120 Hz mains
+// hum before input_gain or any high-gain pedal can amplify them into buzz.
+#define INPUT_HPF_HZ        72.0f   // below Drop D (73.4 Hz) and Low E (82.4 Hz)
+#define INPUT_HPF_Q         0.7071f // 2nd-order Butterworth (12 dB/oct)
+#define INPUT_HUM_HZ        60.0f   // US mains fundamental
+#define INPUT_HUM_Q         15.0f   // ~4 Hz bandwidth
+#define INPUT_HUM_2X_HZ     120.0f  // 2nd mains harmonic
+#define INPUT_HUM_2X_Q      24.0f   // ~5 Hz bandwidth (keeps A#2/B2 intact)
+
+static fx_biquad_coefficients_t input_hpf;
+static fx_biquad_state_t        input_hpf_state;
+static fx_biquad_coefficients_t input_hum_60;
+static fx_biquad_state_t        input_hum_60_state;
+static fx_biquad_coefficients_t input_hum_120;
+static fx_biquad_state_t        input_hum_120_state;
+#endif
+
 
 // --- Audio interrupt side ---------------------------------------------------
 
@@ -106,7 +125,13 @@ static void process_stage(int index, float *sample)
 
 static int32_t process_chain(int32_t sample)
 {
-    float value = (float)sample / SAMPLE_FULL_SCALE * fx_smoothed_next(&input_gain);
+    float value = (float)sample / SAMPLE_FULL_SCALE;
+#if AUDIO_INPUT_HUM_FILTER
+    value = fx_biquad_process(&input_hpf,     &input_hpf_state,     value);
+    value = fx_biquad_process(&input_hum_60,  &input_hum_60_state,  value);
+    value = fx_biquad_process(&input_hum_120, &input_hum_120_state, value);
+#endif
+    value *= fx_smoothed_next(&input_gain);
     const int count = stage_count;
     for (int index = 0; index < count; index++) {
         if (stages[index].on) { process_stage(index, &value); }
@@ -352,10 +377,19 @@ void pedal_apply_board(void)
 
 void init_pedal(void)
 {
+    const float sample_rate = (float)AUDIO_SAMPLE_RATE_HZ;
     memset(state_types, -1, sizeof(state_types));
-    fx_smoothed_init(&input_gain, (float)AUDIO_SAMPLE_RATE_HZ, 1.0f);
-    fx_smoothed_init(&output_gain, (float)AUDIO_SAMPLE_RATE_HZ, 1.0f);
-    fx_smoothed_init(&expression_gain, (float)AUDIO_SAMPLE_RATE_HZ, 1.0f);
+#if AUDIO_INPUT_HUM_FILTER
+    fx_biquad_high_pass(&input_hpf,     sample_rate, INPUT_HPF_HZ,    INPUT_HPF_Q);
+    fx_biquad_notch(&input_hum_60,      sample_rate, INPUT_HUM_HZ,    INPUT_HUM_Q);
+    fx_biquad_notch(&input_hum_120,     sample_rate, INPUT_HUM_2X_HZ, INPUT_HUM_2X_Q);
+    memset(&input_hpf_state,     0, sizeof(input_hpf_state));
+    memset(&input_hum_60_state,  0, sizeof(input_hum_60_state));
+    memset(&input_hum_120_state, 0, sizeof(input_hum_120_state));
+#endif
+    fx_smoothed_init(&input_gain, sample_rate, 1.0f);
+    fx_smoothed_init(&output_gain, sample_rate, 1.0f);
+    fx_smoothed_init(&expression_gain, sample_rate, 1.0f);
     pedal_apply_board();
     audio_set_effect(process_chain);
 }

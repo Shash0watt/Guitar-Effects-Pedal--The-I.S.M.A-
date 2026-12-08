@@ -20,16 +20,18 @@
 
 #include <stdint.h>
 
+#include "fx_biquad.h"
 #include "fx_common.h"
 
 typedef struct {
     float sample_rate;
-    float low_cut_state;      /* the 120 Hz low cut's low-pass part */
-    float low_cut;            /* its coefficient */
+    fx_biquad_coefficients_t low_cut;       /* 2-pole pre-clipping high-pass */
+    fx_biquad_state_t low_cut_state;
+    float prev_in;                          /* previous sample for 2x oversampled clipping */
     float dc_state;
     float dc_coefficient;
-    float tone_state[2];      /* two one-pole low-passes in a row */
-    fx_smoothed_t tone;       /* their coefficient */
+    float tone_state[2];                    /* two one-pole low-passes in a row */
+    fx_smoothed_t tone;                     /* their coefficient */
     fx_smoothed_t drive_gain;
     fx_smoothed_t level_gain;
 } fx_distortion_t;

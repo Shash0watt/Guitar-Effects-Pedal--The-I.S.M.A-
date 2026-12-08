@@ -32,6 +32,8 @@
 // on 0: audio_in_last stays near 0 on silence and swings with music.
 volatile int32_t audio_in_last;
 volatile int32_t audio_out_last;
+volatile int32_t dbg_i2s_left_last;
+volatile int32_t dbg_i2s_right_last;
 
 static volatile uint32_t sample_count;
 static volatile int64_t input_sum;                          // for audio_in_mean()
@@ -207,15 +209,25 @@ __STATIC_FORCEINLINE int32_t process_sample(int32_t input)
 #if AUDIO_USE_I2S
 
 // Runs when the receive FIFO holds a whole frame. It loops in case a frame
-// arrived while it was running. Mono: left and right are averaged going in,
-// and the same sample goes to both sides coming out. The frame written now
-// plays a few frames later (the transmit FIFO was primed with silence).
+// arrived while it was running. AUDIO_I2S_INPUT_MODE selects left, right, or
+// averaged input; the same mono output sample goes to both sides coming out.
+// The frame written now plays a few frames later (the transmit FIFO was primed
+// with silence).
 void USIC2_0_IRQHandler(void)   // USIC2 ch1 receive FIFO, see api/i2s/i2s.c
 {
     int32_t left, right;
     while (i2s_read_frame(&left, &right))
     {
-        int32_t output = process_sample((left + right) / 2);
+        dbg_i2s_left_last  = left;
+        dbg_i2s_right_last = right;
+#if AUDIO_I2S_INPUT_MODE == 0
+        int32_t input = left;
+#elif AUDIO_I2S_INPUT_MODE == 1
+        int32_t input = right;
+#else
+        int32_t input = (left + right) / 2;
+#endif
+        int32_t output = process_sample(input);
         i2s_write_frame(output, output);
     }
 }

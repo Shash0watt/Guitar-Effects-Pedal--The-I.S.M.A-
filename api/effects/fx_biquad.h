@@ -5,10 +5,15 @@
  * Biquad: the standard two-pole, two-zero filter. The designs are the
  * "Audio EQ Cookbook" ones (Robert Bristow-Johnson).
  *
- *   y = b0 x + b1 x[-1] + b2 x[-2] - a1 y[-1] - a2 y[-2]
+ * Uses Transposed Direct Form II:
+ *   y  = b0 * x + z1
+ *   z1 = b1 * x - a1 * y + z2
+ *   z2 = b2 * x - a2 * y
+ * Better single-precision numerical accuracy at low frequencies (e.g. 60 Hz
+ * hum notches and 72 Hz high-pass at 46.875 kHz) and half the state size.
  *
- * The design functions use sinf, cosf and powf: call them when a knob
- * changes, never per sample.
+ * The design functions use sin, cos and pow: call them when a knob changes,
+ * never per sample.
  *
  * Changing coefficients while the audio interrupt runs the filter: an
  * effect keeps two sets and flips between them (fx_biquad_bank_t), so the
@@ -22,19 +27,21 @@ typedef struct {
 } fx_biquad_coefficients_t;
 
 typedef struct {
-    float x1, x2, y1, y2;
+    float z1, z2;
 } fx_biquad_state_t;
 
 static inline float fx_biquad_process(const fx_biquad_coefficients_t *c,
                                       fx_biquad_state_t *s, float x)
 {
-    float y = c->b0 * x + c->b1 * s->x1 + c->b2 * s->x2 - c->a1 * s->y1 - c->a2 * s->y2;
-    s->x2 = s->x1; s->x1 = x;
-    s->y2 = s->y1; s->y1 = y;
+    float y = c->b0 * x + s->z1;
+    s->z1 = c->b1 * x - c->a1 * y + s->z2;
+    s->z2 = c->b2 * x - c->a2 * y;
     return y;
 }
 
 void fx_biquad_low_pass(fx_biquad_coefficients_t *c, float sample_rate, float hz, float q);
+void fx_biquad_high_pass(fx_biquad_coefficients_t *c, float sample_rate, float hz, float q);
+void fx_biquad_notch(fx_biquad_coefficients_t *c, float sample_rate, float hz, float q);
 void fx_biquad_peaking(fx_biquad_coefficients_t *c, float sample_rate, float hz, float q, float gain_db);
 void fx_biquad_low_shelf(fx_biquad_coefficients_t *c, float sample_rate, float hz, float gain_db);
 void fx_biquad_high_shelf(fx_biquad_coefficients_t *c, float sample_rate, float hz, float gain_db);

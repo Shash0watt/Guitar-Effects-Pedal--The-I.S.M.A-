@@ -22,6 +22,16 @@ extern "C" {
 // Both circuits can stay wired; only the selected one runs.
 #define AUDIO_USE_I2S 1
 
+// Which PCM1808 input channel(s) carry the guitar when AUDIO_USE_I2S is 1:
+//   0  left only   (avoids mixing in a floating right channel)
+//   1  right only  (avoids mixing in a floating left channel)
+//   2  average left + right
+#define AUDIO_I2S_INPUT_MODE 0
+
+// Input conditioning before input_gain and all pedals: 72 Hz 2nd-order HPF
+// plus narrow 60 Hz & 120 Hz mains hum notches. Set to 0 to bypass.
+#define AUDIO_INPUT_HUM_FILTER 1
+
 // On-chip audio. These two are fixed by the chip: P14.0 is the ADC input used
 // (group 0, channel 0) and P14.8 is the output of DAC0.
 #define AUDIO_INPUT_PIN         P14_0   // biased to 1.65 V
