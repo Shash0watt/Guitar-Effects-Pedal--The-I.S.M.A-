@@ -38,6 +38,7 @@ static inline float lfo_value(uint8_t shape, float phase)
     }
 }
 
+__attribute__((optimize("O2")))
 void fx_tremolo_process(fx_tremolo_t *state, const float *input, float *output, uint32_t num_samples)
 {
     for (uint32_t index = 0; index < num_samples; index++) {

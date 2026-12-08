@@ -169,12 +169,16 @@ void pb_init(void)
     load_factory_settings();
     pb.screen = SCREEN_HOME;
     pb.tuner_return = SCREEN_HOME;
+    pb.eq_return = SCREEN_HOME;
     pb.cursor.presets = PB_PASSTHROUGH_PRESET;
     pb.tuner.reference = 440;
     snprintf(pb.tuner.note, sizeof(pb.tuner.note), "A");
     pb.tuner.octave = 2;
     pb.tuner.string = 1;
     pb.looper.volume_percent = 100;
+    pb.global_eq.on = true;
+    for (int i = 0; i < GLOBAL_EQ_BANDS; i++) { pb.global_eq.bands[i] = 0.0f; }
+    pb.noise_filter = 1;        // hum filter + gentle -75 dB gate by default
     pb.preset_index = PB_PASSTHROUGH_PRESET;
     memcpy(pb.board, pb.presets[PB_PASSTHROUGH_PRESET].slots, sizeof(pb.board));
     pb.board_count = pb.presets[PB_PASSTHROUGH_PRESET].count;
@@ -254,6 +258,9 @@ void pb_get_saved(pb_saved_t *saved)
     saved->tuner_reference = pb.tuner.reference;
     saved->looper_volume_percent = pb.looper.volume_percent;
     saved->preset_index = pb.preset_index;
+    saved->global_eq_on = pb.global_eq.on;
+    memcpy(saved->global_eq_bands, pb.global_eq.bands, sizeof(saved->global_eq_bands));
+    saved->noise_filter = pb.noise_filter;
 }
 
 // load_last_preset: go back to the preset that was in use (at power-on).
@@ -266,6 +273,10 @@ void pb_restore(const pb_saved_t *saved, bool load_last_preset)
     memcpy(pb.settings, saved->settings, sizeof(pb.settings));
     pb.tuner.reference = saved->tuner_reference;
     pb.looper.volume_percent = saved->looper_volume_percent;
+    pb.global_eq.on = saved->global_eq_on;
+    memcpy(pb.global_eq.bands, saved->global_eq_bands, sizeof(pb.global_eq.bands));
+    pb.noise_filter = clamp_int(saved->noise_filter, 0, NOISE_FILTER_MAX);
+    pb_audio_dirty = true;
     if (load_last_preset) {
         pb_load_preset(saved->preset_index);
         pb.cursor.presets = pb.preset_index;
@@ -401,6 +412,70 @@ void pb_set_tuner_reading(bool signal, float hz)
 
 
 // ============================================================================
+// Global 4-band EQ and noise filter (Knob 5)
+// ============================================================================
+
+void pb_open_eq(void)
+{
+    if (pb.screen == SCREEN_EQ) { return; }
+    pb.eq_return = (pb.screen == SCREEN_TUNER) ? pb.tuner_return : pb.screen;
+    pb.screen = SCREEN_EQ;
+    pb_audio_dirty = true;
+}
+
+void pb_leave_eq(void)
+{
+    if (pb.screen != SCREEN_EQ) { return; }
+    pb.screen = pb.eq_return;
+    pb_audio_dirty = true;
+}
+
+void pb_toggle_global_eq(void)
+{
+    pb.global_eq.on = !pb.global_eq.on;
+    pb_audio_dirty = true;
+    pb_toast(pb.global_eq.on ? "GLOBAL EQ ON" : "GLOBAL EQ BYPASSED", TOAST_MS);
+}
+
+void pb_change_global_eq_band(int band, int dir)
+{
+    if (band < 0 || band >= GLOBAL_EQ_BANDS) { return; }
+    const float next = roundf((pb.global_eq.bands[band] + (float)dir * GLOBAL_EQ_STEP_DB) / GLOBAL_EQ_STEP_DB)
+                     * GLOBAL_EQ_STEP_DB;
+    pb.global_eq.bands[band] = clamp_float(roundf(next * 10.0f) / 10.0f, GLOBAL_EQ_MIN_DB, GLOBAL_EQ_MAX_DB);
+    if (!pb.global_eq.on) { pb.global_eq.on = true; }   // turning a band engages EQ
+    pb_audio_dirty = true;
+}
+
+void pb_reset_global_eq(void)
+{
+    for (int i = 0; i < GLOBAL_EQ_BANDS; i++) { pb.global_eq.bands[i] = 0.0f; }
+    pb_audio_dirty = true;
+    pb_toast("GLOBAL EQ FLAT", TOAST_MS);
+}
+
+float pb_noise_filter_threshold_db(int level)
+{
+    level = clamp_int(level, 1, NOISE_FILTER_MAX);
+    return -80.0f + 5.0f * (float)level;    // 1 -> -75 dB .. 10 -> -30 dB
+}
+
+void pb_change_noise_filter(int dir)
+{
+    pb.noise_filter = clamp_int(pb.noise_filter + dir, 0, NOISE_FILTER_MAX);
+    pb_audio_dirty = true;
+    char text[40];
+    if (pb.noise_filter == 0) {
+        snprintf(text, sizeof(text), "NOISE FILTER: OFF");
+    } else {
+        snprintf(text, sizeof(text), "NOISE FILTER: %d (%d dB)",
+                 pb.noise_filter, (int)pb_noise_filter_threshold_db(pb.noise_filter));
+    }
+    pb_toast(text, TOAST_MS);
+}
+
+
+// ============================================================================
 // Settings and system
 // ============================================================================
 
@@ -428,6 +503,9 @@ void pb_factory_reset(void)
     if (now() < pb.system.reset_armed_until) {
         load_factory_presets();
         load_factory_settings();
+        pb.global_eq.on = true;
+        for (int i = 0; i < GLOBAL_EQ_BANDS; i++) { pb.global_eq.bands[i] = 0.0f; }
+        pb.noise_filter = 1;
         pb.system.reset_armed_until = 0;
         pb_load_preset(PB_PASSTHROUGH_PRESET);
         pb_save_wanted = true;
@@ -507,6 +585,16 @@ bool pb_handle_global_input(const pb_event_t *event)
     if (event->type == PB_EVENT_PRESS) { pb.last_press = (pb_moment_t){ true, event->knob, 0, now() }; }
 
     switch (event->type) {
+    case PB_EVENT_TURN:
+        if (event->knob == 4) { pb_change_noise_filter(event->dir); return true; }
+        return false;
+    case PB_EVENT_PRESS:
+        if (event->knob == 4) {
+            if (pb.screen == SCREEN_EQ) { pb_leave_eq(); }
+            else                        { pb_open_eq(); }
+            return true;
+        }
+        return false;
     case PB_EVENT_FOOTSWITCH:
         if (pb.screen == SCREEN_TUNER) { pb_leave_tuner(); return true; }
         if (event->knob == 0 && (int)pb.settings[SETTING_FOOTSWITCH] == FOOTSWITCH_PRESET) { pb_next_preset(); }

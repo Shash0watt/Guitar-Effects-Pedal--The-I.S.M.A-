@@ -18,7 +18,8 @@
 #define MAGIC       0x50415349U     // "ISAP"
 #define SLOT_BYTES   (2U + 4U * PB_MAX_PARAMS)
 #define PRESET_BYTES (PB_NAME_LENGTH + 1U + PB_MAX_PEDALS * SLOT_BYTES)
-#define SAVE_BYTES   (12U + 4U * SETTING_COUNT + 8U + PB_PRESET_COUNT * PRESET_BYTES + 4U)
+#define GLOBAL_EQ_SAVE_BYTES (4U + 4U * GLOBAL_EQ_BANDS)
+#define SAVE_BYTES   (12U + 4U * SETTING_COUNT + 8U + GLOBAL_EQ_SAVE_BYTES + PB_PRESET_COUNT * PRESET_BYTES + 4U)
 _Static_assert(SAVE_BYTES <= SAVE_FILE_BYTES, "a save must fit in its file");
 _Static_assert(sizeof(float) == 4, "floats are stored as 4 bytes");
 
@@ -55,6 +56,7 @@ static uint32_t layout(void)
         crc = crc32_of_text(crc, info->label);
         for (int option = 0; option < info->option_count; option++) { crc = crc32_of_text(crc, info->options[option]); }
     }
+    crc = crc32_of_text(crc, "GLOBAL_EQ_4BAND_NF_V1");
     return crc;
 }
 
@@ -102,6 +104,11 @@ void save_encode(const pb_saved_t *saved, uint32_t save_number, uint8_t bytes[SA
     at = put_u8(at, (uint8_t)saved->preset_index);
     at = put_u8(at, 0);
     at = put_u8(at, 0);
+    at = put_u8(at, saved->global_eq_on ? 1U : 0U);
+    at = put_u8(at, (uint8_t)saved->noise_filter);
+    at = put_u8(at, 0);
+    at = put_u8(at, 0);
+    for (int band = 0; band < GLOBAL_EQ_BANDS; band++) { at = put_float(at, saved->global_eq_bands[band]); }
     for (int index = 0; index < PB_PRESET_COUNT; index++) { at = put_preset(at, &saved->presets[index]); }
     put_u32(at, crc32(0, bytes, (size_t)(at - bytes)));
 }
@@ -190,6 +197,13 @@ bool save_decode(const uint8_t bytes[SAVE_FILE_BYTES], pb_saved_t *saved, uint32
     saved->looper_volume_percent = clamp_int(at[0], 0, 100);
     saved->preset_index = clamp_int(at[1], 0, PB_PRESET_COUNT - 1);
     at += 4;
+    saved->global_eq_on = at[0] != 0U;
+    saved->noise_filter = clamp_int(at[1], 0, NOISE_FILTER_MAX);
+    at += 4;
+    for (int band = 0; band < GLOBAL_EQ_BANDS; band++) {
+        at = get_float(at, &saved->global_eq_bands[band]);
+        saved->global_eq_bands[band] = in_range(saved->global_eq_bands[band], GLOBAL_EQ_MIN_DB, GLOBAL_EQ_MAX_DB, false, 0.0f);
+    }
     for (int index = 0; index < PB_PRESET_COUNT; index++) { at = get_preset(at, &saved->presets[index], &is_good); }
     return is_good;
 }

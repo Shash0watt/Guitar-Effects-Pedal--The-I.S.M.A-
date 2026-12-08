@@ -125,6 +125,7 @@ void init_i2s(void)
 // converters run off the same LRCK, so a frame read here lines up with the
 // frame written below. Returns false when the FIFO runs out first; the
 // half-read frame is finished on the next call.
+__attribute__((optimize("O2")))
 bool i2s_read_frame(int32_t *left, int32_t *right)
 {
     static int32_t samples[2];
@@ -170,6 +171,7 @@ static void write_slot(int32_t sample, XMC_I2S_CH_CHANNEL_t channel)
 // Each transmit word is tagged with the channel it belongs to: writing to
 // IN[0] means left (LRCK low), IN[16] means right (LRCK high). The USIC holds
 // a word until its channel's half of the frame comes around.
+__attribute__((optimize("O2")))
 void i2s_write_frame(int32_t left, int32_t right)
 {
     write_slot(left,  XMC_I2S_CH_CHANNEL_1_LEFT);

@@ -27,6 +27,11 @@
 #define PB_PASSTHROUGH_PRESET 0     // no pedals; can't be saved over
 #define TUNER_REFERENCE_MIN 430     // A4, Hz
 #define TUNER_REFERENCE_MAX 450
+#define GLOBAL_EQ_BANDS     4       // 100 Hz, 400 Hz, 1.6 kHz, 4.5 kHz
+#define GLOBAL_EQ_MIN_DB    (-12.0f)
+#define GLOBAL_EQ_MAX_DB    12.0f
+#define GLOBAL_EQ_STEP_DB   0.5f
+#define NOISE_FILTER_MAX    10      // 0 = off, 1..10 = hum filter + gate (-75..-30 dB)
 
 // Colours are written 0xRRGGBB everywhere in the UI and converted to the
 // display's RGB565 when drawn.
@@ -83,6 +88,7 @@ typedef struct {
 typedef enum {
     SCREEN_HOME, SCREEN_MENU, SCREEN_PRESETS, SCREEN_BOARD,
     SCREEN_TUNER, SCREEN_LOOPER, SCREEN_SETTINGS, SCREEN_SYSTEM,
+    SCREEN_EQ,
     SCREEN_COUNT,
 } screen_id_t;
 
@@ -119,7 +125,7 @@ typedef enum {
 } looper_action_t;
 
 typedef struct { screen_id_t screen; const char *label; } menu_item_t;
-#define MENU_ITEM_COUNT 6
+#define MENU_ITEM_COUNT 7
 extern const menu_item_t MENU_ITEMS[MENU_ITEM_COUNT];
 
 typedef struct { const char *note; int octave; float hz; } guitar_string_t;
@@ -140,6 +146,7 @@ typedef struct {
 
     screen_id_t screen;
     screen_id_t tuner_return;       // where leaving the tuner goes back to
+    screen_id_t eq_return;          // where leaving global EQ goes back to
 
     preset_t presets[PB_PRESET_COUNT];
     int preset_index;               // the loaded preset
@@ -163,6 +170,12 @@ typedef struct {
     } tuner;
 
     float settings[SETTING_COUNT];  // numbers, or option indexes
+
+    struct {
+        bool on;                            // true = active post-chain
+        float bands[GLOBAL_EQ_BANDS];       // -12..+12 dB (100, 400, 1.6k, 4.5k)
+    } global_eq;
+    int noise_filter;                       // 0 = off, 1..10 = hum filter + gate level
 
     struct {
         int test_signal;            // TEST_SIGNAL_*
@@ -199,8 +212,8 @@ extern pb_state_t pb;
 // === Input events ===
 
 typedef enum {
-    PB_EVENT_TURN,                  // knob 0..3, dir +1 / -1
-    PB_EVENT_PRESS,                 // knob 0..3
+    PB_EVENT_TURN,                  // knob 0..4, dir +1 / -1 (knob 4 = 5th encoder)
+    PB_EVENT_PRESS,                 // knob 0..4
     PB_EVENT_BUTTON2,
     PB_EVENT_FOOTSWITCH,            // knob 0..3: which footswitch
 } pb_event_type_t;
@@ -240,6 +253,14 @@ void pb_open_tuner(void);
 void pb_leave_tuner(void);
 void pb_change_reference(int dir);
 
+void pb_open_eq(void);
+void pb_leave_eq(void);
+void pb_toggle_global_eq(void);
+void pb_change_global_eq_band(int band, int dir);
+void pb_reset_global_eq(void);
+void pb_change_noise_filter(int dir);
+float pb_noise_filter_threshold_db(int level);
+
 void pb_change_setting(int setting, int dir);
 void pb_change_test_signal(int dir);
 void pb_factory_reset(void);            // first call arms it for 3 s, a second call resets
@@ -269,6 +290,9 @@ typedef struct {
     int tuner_reference;
     int looper_volume_percent;
     int preset_index;               // the preset in use
+    bool global_eq_on;
+    float global_eq_bands[GLOBAL_EQ_BANDS];
+    int noise_filter;
 } pb_saved_t;
 
 void pb_get_saved(pb_saved_t *saved);

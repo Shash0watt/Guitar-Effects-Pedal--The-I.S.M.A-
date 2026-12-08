@@ -480,6 +480,23 @@ void leds_update_for_pedalboard(pin_t pin, uint8_t brightness)
             return;
         }
 
+        case SCREEN_EQ:
+        {
+            // Knob 4 controls the 4.5 kHz high-shelf band (-12..+12 dB) -> Cyan bar.
+            float span = GLOBAL_EQ_MAX_DB - GLOBAL_EQ_MIN_DB;
+            float fraction = (pb.global_eq.bands[3] - GLOBAL_EQ_MIN_DB) / span;
+            if (!pb.global_eq.on)
+            {
+                leds_set_bar(pin, 0U, 0U, 0U, 0U);
+                return;
+            }
+            leds_show_level(pin, fraction,
+                            scale_channel(0U,   brightness),
+                            scale_channel(210U, brightness),
+                            scale_channel(235U, brightness));
+            return;
+        }
+
         default:
             // Menu, Presets, Pedalboard editor, System:
             // Knob 4 turn does nothing on these pages -> keep LEDs off.

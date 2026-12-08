@@ -76,7 +76,7 @@ bool ui_looper_screen_is_open(void) { return pb.screen == SCREEN_LOOPER; }
 
 static void read_encoders(void)
 {
-    for (int knob = 0; knob < 4; knob++) {
+    for (int knob = 0; knob < NUM_ENCODERS; knob++) {
         int clicks = encoder_take_clicks(knob);
         for (; clicks > 0; clicks--) { send_event(PB_EVENT_TURN, knob, +1); }
         for (; clicks < 0; clicks++) { send_event(PB_EVENT_TURN, knob, -1); }

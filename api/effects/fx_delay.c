@@ -83,6 +83,7 @@ static float read_echo(const fx_delay_t *state, float delay)
     return (a + fraction * (b - a)) / STORE_SCALE;
 }
 
+__attribute__((optimize("O2")))
 void fx_delay_process(fx_delay_t *state, const float *input, float *output, uint32_t num_samples)
 {
     for (uint32_t index = 0; index < num_samples; index++) {

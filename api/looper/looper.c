@@ -323,6 +323,7 @@ static int32_t play_sample(int idx, track_t *t, int32_t live_sample)
     return sample;
 }
 
+__attribute__((optimize("O2")))
 int32_t looper_process(int32_t sample)
 {
     int32_t live = sample * (1 << TO_24_BIT_SHIFT);

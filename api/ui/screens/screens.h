@@ -16,5 +16,6 @@ void screen_tuner_draw(void);     void screen_tuner_input(const pb_event_t *even
 void screen_looper_draw(void);    void screen_looper_input(const pb_event_t *event);
 void screen_settings_draw(void);  void screen_settings_input(const pb_event_t *event);
 void screen_system_draw(void);    void screen_system_input(const pb_event_t *event);
+void screen_eq_draw(void);        void screen_eq_input(const pb_event_t *event);
 
 #endif /* SCREENS_H */

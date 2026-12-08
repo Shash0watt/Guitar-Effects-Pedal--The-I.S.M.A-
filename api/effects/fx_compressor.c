@@ -58,6 +58,7 @@ static float wanted_gain(const fx_compressor_t *state)
     return powf(10.0f, (reduction_db + state->makeup_db) / 20.0f);
 }
 
+__attribute__((optimize("O2")))
 void fx_compressor_process(fx_compressor_t *state, const float *input, float *output,
                            uint32_t num_samples)
 {

@@ -209,6 +209,7 @@ __STATIC_FORCEINLINE int32_t process_sample(int32_t input)
 // averaged input; the same mono output sample goes to both sides coming out.
 // The frame written now plays a few frames later (the transmit FIFO was primed
 // with silence).
+__attribute__((optimize("O2")))
 void USIC2_0_IRQHandler(void)   // USIC2 ch1 receive FIFO, see api/i2s/i2s.c
 {
     int32_t left, right;

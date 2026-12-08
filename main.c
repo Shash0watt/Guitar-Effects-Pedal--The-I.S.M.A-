@@ -116,14 +116,6 @@ int main(void)
         freeze_monitor_step(LOOP_STEP_BUTTONS);
         handle_buttons();
         print_encoder_presses();
-        {
-            static int encoder4_value = 0;
-            int clicks = encoder_take_clicks(4);
-            if (clicks != 0) {
-                encoder4_value += clicks;
-                printf("encoder 4: %d\n", encoder4_value);
-            }
-        }
         freeze_monitor_step(LOOP_STEP_SCREEN);
         ui_poll();
         freeze_monitor_step(LOOP_STEP_LOOPER);

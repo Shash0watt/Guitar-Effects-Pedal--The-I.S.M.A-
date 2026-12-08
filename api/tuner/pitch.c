@@ -34,6 +34,11 @@
 #include <math.h>
 #include <string.h>
 
+// Optimise YIN even in Debug builds so pitch_measure() takes ~1-2 ms instead of ~10 ms.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize ("O2")
+#endif
+
 /* === Ring buffer (written by the audio interrupt) === */
 
 /* Holds the newest 2048 samples (44 ms). A power of two, so the write index

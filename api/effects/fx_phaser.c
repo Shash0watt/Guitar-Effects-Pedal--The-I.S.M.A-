@@ -49,6 +49,7 @@ static void update_coefficient(fx_phaser_t *state, float sweep)
     state->coefficient = (1.0f - t) / (1.0f + t);
 }
 
+__attribute__((optimize("O2")))
 void fx_phaser_process(fx_phaser_t *state, const float *input, float *output, uint32_t num_samples)
 {
     for (uint32_t index = 0; index < num_samples; index++) {

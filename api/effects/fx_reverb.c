@@ -148,6 +148,7 @@ void fx_reverb_set_type(fx_reverb_t *state, fx_reverb_type_t type)
     update_damping(state);
 }
 
+__attribute__((optimize("O2")))
 void fx_reverb_process(fx_reverb_t *state, const float *input, float *output, uint32_t num_samples)
 {
     for (uint32_t index = 0; index < num_samples; index++) {

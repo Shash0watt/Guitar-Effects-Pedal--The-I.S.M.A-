@@ -78,23 +78,26 @@ static fx_smoothed_t output_gain;
 static fx_smoothed_t expression_gain;
 static int applied_test_signal = TEST_SIGNAL_OFF;
 
-#if AUDIO_INPUT_HUM_FILTER
-// Front-end input conditioning: removes sub-bass rumble and 60/120 Hz mains
-// hum before input_gain or any high-gain pedal can amplify them into buzz.
-#define INPUT_HPF_HZ        72.0f   // below Drop D (73.4 Hz) and Low E (82.4 Hz)
-#define INPUT_HPF_Q         0.7071f // 2nd-order Butterworth (12 dB/oct)
-#define INPUT_HUM_HZ        60.0f   // US mains fundamental
-#define INPUT_HUM_Q         15.0f   // ~4 Hz bandwidth
-#define INPUT_HUM_2X_HZ     120.0f  // 2nd mains harmonic
-#define INPUT_HUM_2X_Q      24.0f   // ~5 Hz bandwidth (keeps A#2/B2 intact)
+// Global input noise gate (Knob 5): 0 = off, 1..10 = sidechain gate (-75..-30 dB).
+#define INPUT_GATE_RELEASE_MS   100.0f
+static volatile bool input_filter_active;
+static fx_gate_t     input_gate;
+static int           applied_noise_filter = -1;
 
-static fx_biquad_coefficients_t input_hpf;
-static fx_biquad_state_t        input_hpf_state;
-static fx_biquad_coefficients_t input_hum_60;
-static fx_biquad_state_t        input_hum_60_state;
-static fx_biquad_coefficients_t input_hum_120;
-static fx_biquad_state_t        input_hum_120_state;
-#endif
+// Global 4-band Graphic EQ (post-chain, pre-output level). Double-buffered
+// coefficients so the audio ISR never reads a half-written biquad.
+#define GLOBAL_EQ_B0_HZ     100.0f
+#define GLOBAL_EQ_B1_HZ     400.0f
+#define GLOBAL_EQ_B2_HZ     1600.0f
+#define GLOBAL_EQ_B3_HZ     4500.0f
+#define GLOBAL_EQ_MID_Q     1.0f
+
+static volatile bool            global_eq_active;
+static volatile uint8_t         global_eq_live_set;
+static fx_biquad_coefficients_t global_eq_sets[2][GLOBAL_EQ_BANDS];
+static fx_biquad_state_t        global_eq_state[GLOBAL_EQ_BANDS];
+static float                    applied_global_eq[GLOBAL_EQ_BANDS];
+static bool                     global_eq_initialized;
 
 
 // --- Audio interrupt side ---------------------------------------------------
@@ -129,19 +132,23 @@ __attribute__((optimize("O2")))
 static int32_t process_chain(int32_t sample)
 {
     float value = (float)sample / SAMPLE_FULL_SCALE;
-#if AUDIO_INPUT_HUM_FILTER
-    value = fx_biquad_process(&input_hpf,     &input_hpf_state,     value);
-    value = fx_biquad_process(&input_hum_60,  &input_hum_60_state,  value);
-    value = fx_biquad_process(&input_hum_120, &input_hum_120_state, value);
-#endif
-    // Feed the tuner from the hum-filtered dry signal with +12 dB (4x) boost
-    // so quiet/decaying passive guitar notes keep full 16-bit resolution
-    // without clipping normal playing (up to -12 dBFS). Still runs when muted.
+    // Feed the tuner from the dry input (before the noise gate) with +12 dB (4x)
+    // boost so quiet/decaying passive guitar notes keep full 16-bit resolution
+    // without clipping normal playing (up to -12 dBFS).
     pitch_capture_sample((int32_t)(value * (32768.0f * 4.0f)));
+    if (input_filter_active) {
+        fx_gate_process(&input_gate, &value, &value, 1);
+    }
     value *= fx_smoothed_next(&input_gain);
     const int count = stage_count;
     for (int index = 0; index < count; index++) {
         if (stages[index].on) { process_stage(index, &value); }
+    }
+    if (global_eq_active) {
+        const fx_biquad_coefficients_t *eq = global_eq_sets[global_eq_live_set];
+        for (int band = 0; band < GLOBAL_EQ_BANDS; band++) {
+            value = fx_biquad_process(&eq[band], &global_eq_state[band], value);
+        }
     }
     value *= fx_smoothed_next(&output_gain);
     expression_gain.target = expression_pedal_volume();
@@ -359,6 +366,43 @@ static void apply_test_signal(void)
     audio_set_test_mode(TEST_MODES[applied_test_signal]);
 }
 
+static void apply_global_eq(void)
+{
+    bool changed = !global_eq_initialized;
+    bool any_non_zero = false;
+    for (int band = 0; band < GLOBAL_EQ_BANDS; band++) {
+        if (pb.global_eq.bands[band] != applied_global_eq[band]) { changed = true; }
+        if (pb.global_eq.bands[band] != 0.0f) { any_non_zero = true; }
+    }
+    if (changed) {
+        const float sample_rate = (float)AUDIO_SAMPLE_RATE_HZ;
+        const uint8_t spare = global_eq_live_set ^ 1U;
+        fx_biquad_coefficients_t *set = global_eq_sets[spare];
+        fx_biquad_low_shelf(&set[0],  sample_rate, GLOBAL_EQ_B0_HZ, pb.global_eq.bands[0]);
+        fx_biquad_peaking(&set[1],    sample_rate, GLOBAL_EQ_B1_HZ, GLOBAL_EQ_MID_Q, pb.global_eq.bands[1]);
+        fx_biquad_peaking(&set[2],    sample_rate, GLOBAL_EQ_B2_HZ, GLOBAL_EQ_MID_Q, pb.global_eq.bands[2]);
+        fx_biquad_high_shelf(&set[3], sample_rate, GLOBAL_EQ_B3_HZ, pb.global_eq.bands[3]);
+        global_eq_live_set = spare;
+        for (int band = 0; band < GLOBAL_EQ_BANDS; band++) {
+            applied_global_eq[band] = pb.global_eq.bands[band];
+        }
+        global_eq_initialized = true;
+    }
+    global_eq_active = pb.global_eq.on && any_non_zero;
+}
+
+static void apply_noise_filter(void)
+{
+    if (pb.noise_filter == applied_noise_filter) { return; }
+    applied_noise_filter = pb.noise_filter;
+    if (pb.noise_filter <= 0) {
+        input_filter_active = false;
+    } else {
+        fx_gate_set_threshold(&input_gate, pb_noise_filter_threshold_db(pb.noise_filter));
+        input_filter_active = true;
+    }
+}
+
 void pedal_apply_board(void)
 {
     if (board_types_changed()) {
@@ -379,6 +423,8 @@ void pedal_apply_board(void)
 
     input_gain.target = db_to_gain(pb.settings[SETTING_INPUT_TRIM]);
     output_gain.target = output_is_muted() ? 0.0f : db_to_gain(pb.settings[SETTING_OUTPUT_LEVEL]);
+    apply_global_eq();
+    apply_noise_filter();
     apply_test_signal();
 }
 
@@ -386,14 +432,12 @@ void init_pedal(void)
 {
     const float sample_rate = (float)AUDIO_SAMPLE_RATE_HZ;
     memset(state_types, -1, sizeof(state_types));
-#if AUDIO_INPUT_HUM_FILTER
-    fx_biquad_high_pass(&input_hpf,     sample_rate, INPUT_HPF_HZ,    INPUT_HPF_Q);
-    fx_biquad_notch(&input_hum_60,      sample_rate, INPUT_HUM_HZ,    INPUT_HUM_Q);
-    fx_biquad_notch(&input_hum_120,     sample_rate, INPUT_HUM_2X_HZ, INPUT_HUM_2X_Q);
-    memset(&input_hpf_state,     0, sizeof(input_hpf_state));
-    memset(&input_hum_60_state,  0, sizeof(input_hum_60_state));
-    memset(&input_hum_120_state, 0, sizeof(input_hum_120_state));
-#endif
+    fx_gate_init(&input_gate, sample_rate);
+    fx_gate_set_release(&input_gate, INPUT_GATE_RELEASE_MS);
+    applied_noise_filter = -1;
+    memset(global_eq_state, 0, sizeof(global_eq_state));
+    global_eq_live_set = 0;
+    global_eq_initialized = false;
     fx_smoothed_init(&input_gain, sample_rate, 1.0f);
     fx_smoothed_init(&output_gain, sample_rate, 1.0f);
     fx_smoothed_init(&expression_gain, sample_rate, 1.0f);
