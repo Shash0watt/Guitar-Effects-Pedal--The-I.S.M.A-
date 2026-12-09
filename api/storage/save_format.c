@@ -56,7 +56,7 @@ static uint32_t layout(void)
         crc = crc32_of_text(crc, info->label);
         for (int option = 0; option < info->option_count; option++) { crc = crc32_of_text(crc, info->options[option]); }
     }
-    crc = crc32_of_text(crc, "GLOBAL_EQ_4BAND_NF_V1");
+    crc = crc32_of_text(crc, "GLOBAL_EQ_4BAND_NF_P9B_V1");
     return crc;
 }
 

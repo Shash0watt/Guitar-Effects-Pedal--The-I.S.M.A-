@@ -1,6 +1,5 @@
-// Global 4-band Graphic EQ screen. Opened/closed from any screen by pressing
-// Knob 5 (the 5th encoder); turning Knob 5 anywhere adjusts the Global Noise
-// Filter (hum filter + input sidechain gate).
+// Global 4-band Graphic EQ screen. Opened from the Menu; turning Knob 5 here
+// adjusts the Global Noise Filter (hum filter + input sidechain gate).
 //
 // Controls:
 //   Knobs 1-4 turn:  100 Hz, 400 Hz, 1.6 kHz, 4.5 kHz (-12 .. +12 dB)
@@ -8,7 +7,6 @@
 //   Knob 2 press:    reset all 4 bands flat (0 dB)
 //   Knob 4 press:    back to previous screen
 //   Knob 5 turn:     global noise filter level (0 = OFF, 1..10)
-//   Knob 5 press:    exit Global EQ
 #include "screens.h"
 #include "../fonts.h"
 #include "../gfx.h"
@@ -157,8 +155,12 @@ void screen_eq_draw(void)
 
 void screen_eq_input(const pb_event_t *event)
 {
-    if (event->type == PB_EVENT_TURN && event->knob >= 0 && event->knob < GLOBAL_EQ_BANDS) {
-        pb_change_global_eq_band(event->knob, event->dir);
+    if (event->type == PB_EVENT_TURN) {
+        if (event->knob >= 0 && event->knob < GLOBAL_EQ_BANDS) {
+            pb_change_global_eq_band(event->knob, event->dir);
+        } else if (event->knob == 4) {
+            pb_change_noise_filter(event->dir);
+        }
     } else if (event->type == PB_EVENT_PRESS) {
         if (event->knob == 0)      { pb_toggle_global_eq(); }
         else if (event->knob == 1) { pb_reset_global_eq(); }

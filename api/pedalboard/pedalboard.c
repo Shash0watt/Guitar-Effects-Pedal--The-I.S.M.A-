@@ -110,26 +110,26 @@ static void load_factory_presets(void)
     add_slot(preset, FX_DELAY, false);
     add_slot(preset, FX_REVERB, true);
 
-    preset = &pb.presets[6]; name_preset(preset, "SURF");
-    slot = add_slot(preset, FX_TREM, true); set_value(slot, "RATE", 4);
-    slot = add_slot(preset, FX_REVERB, true); set_value(slot, "TYPE", option_index(FX_REVERB, "TYPE", "SPRING")); set_value(slot, "DECAY", 3); set_value(slot, "MIX", 40);
+    // Fixed instrument presets. Saving over them is not allowed.
+    preset = &pb.presets[PB_CHIPTUNE_PRESET]; name_preset(preset, "CHIPTUNE");
+    add_slot(preset, FX_CHIPTUNE, true);
 
-    preset = &pb.presets[7]; name_preset(preset, "FUNK");
-    slot = add_slot(preset, FX_COMP, true); set_value(slot, "ATTACK", 4);
-    add_slot(preset, FX_FLANGE, false);
-    add_slot(preset, FX_BOOST, false);
-    slot = add_slot(preset, FX_DELAY, false); set_value(slot, "TIME", 120);
+    preset = &pb.presets[PB_VIOLIN_PRESET]; name_preset(preset, "VIOLIN");
+    add_slot(preset, FX_VIOLIN, true);
+
+    preset = &pb.presets[8]; name_preset(preset, "ARPEGGIO");
+    add_slot(preset, FX_ARP, true);
 }
 
 static void load_factory_settings(void)
 {
-    pb.settings[SETTING_BRIGHTNESS] = 80;
     pb.settings[SETTING_FOOTSWITCH] = FOOTSWITCH_STOMP;
     pb.settings[SETTING_BYPASS] = 0;
     pb.settings[SETTING_INPUT_TRIM] = 0;
     pb.settings[SETTING_OUTPUT_LEVEL] = 0;
     pb.settings[SETTING_TUNER_MUTE] = TUNER_MUTE_ON;
     pb.settings[SETTING_SCREEN_SAVER] = 0;
+    pb.settings[SETTING_LIGHT_MODE] = LIGHT_MODE_OFF;
 }
 
 
@@ -223,11 +223,20 @@ void pb_load_preset(int index)
 
 void pb_next_preset(void) { pb_load_preset((pb.preset_index + 1) % PB_PRESET_COUNT); }
 
+bool pb_preset_is_locked(int index)
+{
+    return index == PB_PASSTHROUGH_PRESET
+        || index == PB_CHIPTUNE_PRESET
+        || index == PB_VIOLIN_PRESET;
+}
+
 void pb_save_preset(int index)
 {
     index = clamp_int(index, 0, PB_PRESET_COUNT - 1);
-    if (index == PB_PASSTHROUGH_PRESET) {
-        pb_toast("PASSTHROUGH CAN'T BE CHANGED", TOAST_MS);
+    if (pb_preset_is_locked(index)) {
+        char text[40];
+        snprintf(text, sizeof(text), "%s CAN'T BE CHANGED", pb.presets[index].name);
+        pb_toast(text, TOAST_MS);
         return;
     }
     char name[PB_NAME_LENGTH];
@@ -268,7 +277,7 @@ void pb_get_saved(pb_saved_t *saved)
 void pb_restore(const pb_saved_t *saved, bool load_last_preset)
 {
     for (int index = 0; index < PB_PRESET_COUNT; index++) {
-        if (index != PB_PASSTHROUGH_PRESET) { pb.presets[index] = saved->presets[index]; }
+        if (!pb_preset_is_locked(index)) { pb.presets[index] = saved->presets[index]; }
     }
     memcpy(pb.settings, saved->settings, sizeof(pb.settings));
     pb.tuner.reference = saved->tuner_reference;
@@ -492,6 +501,21 @@ void pb_change_setting(int setting, int dir)
     pb_audio_dirty = true;
 }
 
+bool pb_output_is_muted(void)
+{
+    return pb.settings[SETTING_OUTPUT_LEVEL] <= OUTPUT_LEVEL_MUTE_DB + 0.01f;
+}
+
+void pb_change_volume(int dir)
+{
+    pb_change_setting(SETTING_OUTPUT_LEVEL, dir);
+    char value[20];
+    char text[40];
+    pb_setting_text(SETTING_OUTPUT_LEVEL, value, sizeof(value));
+    snprintf(text, sizeof(text), "VOLUME: %s", value);
+    pb_toast(text, TOAST_MS);
+}
+
 void pb_change_test_signal(int dir)
 {
     pb.system.test_signal = clamp_int(pb.system.test_signal + dir, 0, TEST_SIGNAL_COUNT - 1);
@@ -587,17 +611,16 @@ bool pb_handle_global_input(const pb_event_t *event)
     switch (event->type) {
     case PB_EVENT_TURN:
         if (event->knob == 4) {
-            if (pb.screen == SCREEN_BOARD) { return false; }
-            pb_change_noise_filter(event->dir);
-            return true;
+            if (pb.screen == SCREEN_HOME || pb.screen == SCREEN_MENU ||
+                pb.screen == SCREEN_PRESETS || pb.screen == SCREEN_SYSTEM) {
+                pb_change_volume(event->dir);
+                return true;
+            }
+            return false;
         }
         return false;
     case PB_EVENT_PRESS:
-        if (event->knob == 4) {
-            if (pb.screen == SCREEN_EQ) { pb_leave_eq(); }
-            else                        { pb_open_eq(); }
-            return true;
-        }
+        if (event->knob == 4) { return true; }   // Knob 5 press has no functionality
         return false;
     case PB_EVENT_FOOTSWITCH:
         if (pb.screen == SCREEN_TUNER) { pb_leave_tuner(); return true; }
@@ -669,8 +692,9 @@ float pb_value_fraction(const slot_t *slot, int param_index)
 
 int pb_pages(const slot_t *slot)
 {
-    if (!slot || slot->type < 0) { return 1; }
-    return (FX_LIBRARY[slot->type].param_count + 3) / 4;
+    if (!slot || slot->type < 0 || slot->type >= FX_TYPE_COUNT) { return 1; }
+    int pages = (FX_LIBRARY[slot->type].param_count + 3) / 4;
+    return pages > 0 ? pages : 1;
 }
 
 void pb_setting_text(int setting, char *out, size_t size)
@@ -678,6 +702,10 @@ void pb_setting_text(int setting, char *out, size_t size)
     const setting_info_t *info = &SETTINGS[setting];
     if (info->options) {
         snprintf(out, size, "%s", info->options[clamp_int((int)pb.settings[setting], 0, info->option_count - 1)]);
+        return;
+    }
+    if (setting == SETTING_OUTPUT_LEVEL && pb_output_is_muted()) {
+        snprintf(out, size, "MUTE");
         return;
     }
     char number[16];

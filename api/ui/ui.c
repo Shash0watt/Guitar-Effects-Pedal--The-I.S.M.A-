@@ -276,6 +276,7 @@ void ui_poll(void)
     }
     update_looper();
     update_tuner();
+    pedal_poll_synth(now_ms);
     update_cpu_load();
     keep_display_running();
 

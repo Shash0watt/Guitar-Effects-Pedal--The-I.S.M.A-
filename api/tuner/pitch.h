@@ -34,4 +34,10 @@ void pitch_capture_sample(int32_t sample);
  * too quiet, noisy or ambiguous (*hz is left alone then). */
 bool pitch_measure(float *hz);
 
+/* Low-latency pitch detector for live synth effects (Chiptune, Arpeggiator).
+ * Uses a newest-aligned half-length window (~14-23 ms instead of 39 ms) and
+ * early-exit YIN (~3-5x faster CPU). Optionally writes YIN dip depth (0 =
+ * pure steady tone, ~0.18 = borderline) to *dip_out. */
+bool pitch_measure_fast(float *hz, float *dip_out);
+
 #endif

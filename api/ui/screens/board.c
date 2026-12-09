@@ -268,10 +268,19 @@ static void draw_params_view(int cursor)
 
     if (cursor < pb.board_count) {
         const slot_t *slot = &pb.board[cursor];
+        const fx_info_t *info = &FX_LIBRARY[slot->type];
         draw_params_name_row(cursor);
-        gfx_rect(QUAD_COL_WIDTH, QUAD_TOP + 5, 1, 95, COLOR_HAIRLINE);
-        gfx_rect(16, QUAD_MID_Y, GFX_WIDTH - 32, 1, COLOR_HAIRLINE);
-        for (int knob = 0; knob < DIALS_PER_PAGE; knob++) draw_parameter_dial(slot, knob);
+        if (info->param_count == 0) {
+            gfx_text(info->blurb, GFX_WIDTH / 2.0f, 218.0f,
+                     TEXT_STYLE(font_mid, COLOR_CREAM, .align = ALIGN_CENTER, .baseline = BASELINE_MIDDLE));
+            gfx_text("FIXED PRESET EFFECT - NO PARAMETERS", GFX_WIDTH / 2.0f, 246.0f,
+                     TEXT_STYLE(font_small, COLOR_MUTED, .align = ALIGN_CENTER, .baseline = BASELINE_MIDDLE,
+                                .letter_spacing = 0.8f));
+        } else {
+            gfx_rect(QUAD_COL_WIDTH, QUAD_TOP + 5, 1, 95, COLOR_HAIRLINE);
+            gfx_rect(16, QUAD_MID_Y, GFX_WIDTH - 32, 1, COLOR_HAIRLINE);
+            for (int knob = 0; knob < DIALS_PER_PAGE; knob++) draw_parameter_dial(slot, knob);
+        }
 
         static const soft_key_t edit_key = { .press = "EDIT" };
         static const soft_key_t toggle_key = { .press = "ON/OFF" };
@@ -369,6 +378,13 @@ static void draw_library_position(int type)
 static void draw_params_summary(const slot_t *slot)
 {
     const fx_info_t *info = &FX_LIBRARY[slot->type];
+    if (info->param_count == 0) {
+        gfx_text(info->blurb, PARAM_COLUMNS[0], ROW_LINES[0],
+                 TEXT_STYLE(font_small, COLOR_CREAM, .baseline = BASELINE_TOP));
+        gfx_text("FIXED EFFECT - NO ADJUSTABLE PARAMETERS", PARAM_COLUMNS[0], ROW_LINES[1],
+                 TEXT_STYLE(font_small, COLOR_LABEL, .baseline = BASELINE_TOP));
+        return;
+    }
     for (int i = 0; i < info->param_count; i++) {
         if (i / 3 >= 2) return;
         float x = PARAM_COLUMNS[i % 3], y = ROW_LINES[i / 3];

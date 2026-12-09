@@ -25,6 +25,7 @@ static const screen_functions_t SCREENS[SCREEN_COUNT] = {
 
 uint32_t ui_render_frame(void)
 {
+    if (kit_update_theme()) { gfx_invalidate(); }
     gfx_begin_frame();
     gfx_rect(0, 0, GFX_WIDTH, GFX_HEIGHT, COLOR_BACKGROUND);
     if (pb.screen < SCREEN_COUNT) { SCREENS[pb.screen].draw(); }

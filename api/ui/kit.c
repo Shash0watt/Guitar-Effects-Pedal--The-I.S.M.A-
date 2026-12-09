@@ -13,6 +13,103 @@
 
 const float KNOB_X[4] = { 60.0f, 180.0f, 300.0f, 420.0f };
 
+static const kit_palette_t KIT_PALETTE_DARK = {
+    .background       = 0x0b0d10,
+    .panel            = 0x12171c,
+    .panel_edge       = 0x1e252c,
+    .board            = 0x0f1317,
+    .rail             = 0x151a20,
+    .rail_edge        = 0x1d242b,
+    .shadow           = 0x040506,
+    .cable            = 0x3a424a,
+    .cable_core       = 0x4b545d,
+    .plug             = 0x8c959e,
+    .plug_boot        = 0x262c32,
+    .socket_ring      = 0x59626b,
+    .socket_hole      = 0x050607,
+    .jack_box         = 0x1a1f25,
+    .jack_box_edge    = 0x272e36,
+    .cream            = 0xefe6d2,
+    .label            = 0xb9ae97,
+    .muted            = 0x77818c,
+    .dim              = 0x3a424b,
+    .hairline         = 0x1a2027,
+    .amber            = 0xffb23e,
+    .amber_dim        = 0xa8701f,
+    .led_on           = 0xff3b30,
+    .led_glow         = 0x6e1a14,
+    .led_off          = 0x3a1613,
+    .led_bezel        = 0x16191c,
+    .green            = 0x8fd16a,
+    .engaged          = 0x6fcf7f,
+    .engaged_bg       = 0x132018,
+    .bypass_red       = 0xd8322a,
+    .warning_bg       = 0x3d1311,
+    .warning_text     = 0xff6a5c,
+    .segment_off      = 0x20262d,
+    .tuner_center_off = 0x2b3f20,
+    .tick             = 0x39414a,
+    .tick_end         = 0x5a636c,
+    .dial_rim         = 0x2b323a,
+    .dial_skirt       = 0x171b20,
+    .dial_cap         = 0x23292f,
+    .toast_bg         = 0x2a2110,
+};
+
+static const kit_palette_t KIT_PALETTE_LIGHT = {
+    .background       = 0xe9edf2,
+    .panel            = 0xffffff,
+    .panel_edge       = 0xbec7d1,
+    .board            = 0xe0e6ec,
+    .rail             = 0xd2dae2,
+    .rail_edge        = 0xb8c2cd,
+    .shadow           = 0xb0bac5,
+    .cable            = 0x505a64,
+    .cable_core       = 0x707b86,
+    .plug             = 0x4b545e,
+    .plug_boot        = 0x2c333a,
+    .socket_ring      = 0x6e7882,
+    .socket_hole      = 0x1e2328,
+    .jack_box         = 0xf8fafc,
+    .jack_box_edge    = 0xb0bac5,
+    .cream            = 0x14181e,
+    .label            = 0x3a434e,
+    .muted            = 0x606b77,
+    .dim              = 0xa4aeb8,
+    .hairline         = 0xcad2db,
+    .amber            = 0xc86400,
+    .amber_dim        = 0xd98a2b,
+    .led_on           = 0xd9261c,
+    .led_glow         = 0xe86b64,
+    .led_off          = 0x6b3a37,
+    .led_bezel        = 0x3b424a,
+    .green            = 0x1f8a3c,
+    .engaged          = 0x198744,
+    .engaged_bg       = 0xdff5e6,
+    .bypass_red       = 0xd12820,
+    .warning_bg       = 0xfde2e0,
+    .warning_text     = 0xb81d13,
+    .segment_off      = 0xcfd6de,
+    .tuner_center_off = 0xb8e0c2,
+    .tick             = 0x9aa4af,
+    .tick_end         = 0x555f6a,
+    .dial_rim         = 0x8c96a2,
+    .dial_skirt       = 0xdce2e8,
+    .dial_cap         = 0xffffff,
+    .toast_bg         = 0xfff1d6,
+};
+
+const kit_palette_t *kit_colors = &KIT_PALETTE_DARK;
+
+bool kit_update_theme(void)
+{
+    const bool light = (int)pb.settings[SETTING_LIGHT_MODE] == LIGHT_MODE_ON;
+    const kit_palette_t *target = light ? &KIT_PALETTE_LIGHT : &KIT_PALETTE_DARK;
+    if (kit_colors == target) { return false; }
+    kit_colors = target;
+    return true;
+}
+
 // Precomputed (sin, -cos) unit vectors for the 11 dial tick angles (-135..+135 deg).
 static const float DIAL_TICK_DIR[11][2] = {
     { -0.7071068f, +0.7071068f },  // -135 deg
@@ -316,7 +413,7 @@ void kit_draw_pedal_tile(const slot_t *slot, float x, float width)
     const fx_info_t *info = &FX_LIBRARY[slot->type];
     const rgb_t body = info->color;
     const float y = BOARD_TILE_TOP, height = BOARD_TILE_HEIGHT, cx = x + width / 2;
-    const rgb_t ink = kit_is_light(body) ? 0x1d160a : COLOR_CREAM;
+    const rgb_t ink = kit_is_light(body) ? 0x1d160a : 0xefe6d2;
     gfx_round_rect(x + 2, y + 3, width, height, 8, COLOR_SHADOW);
     gfx_round_rect(x, y, width, height, 8, kit_shade(body, 0.55f));
     gfx_round_rect(x + 2, y + 2, width - 4, height - 4, 7, body);
@@ -333,7 +430,7 @@ void kit_draw_pedal_tile(const slot_t *slot, float x, float width)
         gfx_circle(knob_x, knob_y, radius + 1, kit_shade(body, 0.45f));
         gfx_circle(knob_x, knob_y, radius, COLOR_MINI_KNOB);
         kit_point_at(knob_x, knob_y, radius - 1, kit_knob_angle(pb_value_fraction(slot, n)), &pointer_x, &pointer_y);
-        gfx_line(knob_x, knob_y, pointer_x, pointer_y, 2, COLOR_CREAM);
+        gfx_line(knob_x, knob_y, pointer_x, pointer_y, 2, COLOR_MINI_KNOB_POINTER);
     }
 
     // Narrow tiles (five or more pedals on a page) drop to the small font rather than cut the name.

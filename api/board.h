@@ -214,6 +214,7 @@ int32_t audio_in_mean(void);    // average input; ~0 when the input bias is righ
 
 void init_pedal(void);              // call once, after init_audio() and init_ui()
 void pedal_apply_board(void);       // call when pb_audio_dirty is set
+void pedal_poll_synth(uint32_t now_ms);  // feeds YIN pitch to pitch-tracked synth pedals
 
 
 // === Screen (api/ui, drawn by api/display) ===

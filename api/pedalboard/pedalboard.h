@@ -22,16 +22,22 @@
 
 #define PB_MAX_PEDALS   4       // one for each footswitch
 #define PB_MAX_PARAMS   6
-#define PB_PRESET_COUNT 8
+#define PB_PRESET_COUNT 9
 #define PB_NAME_LENGTH  12
 #define PB_PASSTHROUGH_PRESET 0     // no pedals; can't be saved over
+#define PB_CHIPTUNE_PRESET    6     // fixed Chiptune preset; can't be saved over
+#define PB_VIOLIN_PRESET      7     // fixed Bowed Violin preset; can't be saved over
 #define TUNER_REFERENCE_MIN 430     // A4, Hz
 #define TUNER_REFERENCE_MAX 450
 #define GLOBAL_EQ_BANDS     4       // 100 Hz, 400 Hz, 1.6 kHz, 4.5 kHz
 #define GLOBAL_EQ_MIN_DB    (-12.0f)
 #define GLOBAL_EQ_MAX_DB    12.0f
 #define GLOBAL_EQ_STEP_DB   0.5f
-#define NOISE_FILTER_MAX    10      // 0 = off, 1..10 = hum filter + gate (-75..-30 dB)
+#define NOISE_FILTER_MAX     10      // 0 = off, 1..10 = hum filter + gate (-75..-30 dB)
+#define OUTPUT_LEVEL_MUTE_DB (-25.0f)   // bottom step = full mute (0 LEDs, 0.0 gain)
+#define OUTPUT_LEVEL_MIN_DB  (-24.0f)   // quietest audible step (1 LED)
+#define OUTPUT_LEVEL_MAX_DB  0.0f       // unity gain (no boost)
+#define OUTPUT_LEVEL_STEP_DB 1.0f
 
 // Colours are written 0xRRGGBB everywhere in the UI and converted to the
 // display's RGB565 when drawn.
@@ -42,6 +48,7 @@ typedef uint32_t rgb_t;
 typedef enum {
     FX_GATE, FX_COMP, FX_BOOST, FX_DRIVE, FX_DIST, FX_FUZZ, FX_EQ,
     FX_CHORUS, FX_FLANGE, FX_PHASER, FX_TREM, FX_DELAY, FX_REVERB,
+    FX_CHIPTUNE, FX_VIOLIN, FX_ARP,
     FX_TYPE_COUNT,
     FX_EMPTY = -1,      // "no pedal": used to remove one in the editor
 } fx_type_t;
@@ -93,12 +100,14 @@ typedef enum {
 } screen_id_t;
 
 typedef enum {
-    SETTING_BRIGHTNESS, SETTING_FOOTSWITCH, SETTING_BYPASS, SETTING_INPUT_TRIM,
+    SETTING_FOOTSWITCH, SETTING_BYPASS, SETTING_INPUT_TRIM,
     SETTING_OUTPUT_LEVEL, SETTING_TUNER_MUTE, SETTING_SCREEN_SAVER,
+    SETTING_LIGHT_MODE,
     SETTING_COUNT,
 } setting_id_t;
 
 // Option indexes of the option settings.
+enum { LIGHT_MODE_OFF = 0, LIGHT_MODE_ON = 1 };
 enum { FOOTSWITCH_STOMP = 0, FOOTSWITCH_PRESET = 1 };
 enum { TUNER_MUTE_ON = 0, TUNER_MUTE_OFF = 1 };
 enum { TEST_SIGNAL_OFF = 0, TEST_SIGNAL_TONE = 1, TEST_SIGNAL_MUTE = 2, TEST_SIGNAL_COUNT = 3 };
@@ -240,6 +249,7 @@ void pb_toast(const char *text, uint32_t duration_ms);
 void pb_load_preset(int index);
 void pb_next_preset(void);
 void pb_save_preset(int index);
+bool pb_preset_is_locked(int index);
 
 void pb_select_pedal(int index);
 void pb_next_pedal(void);
@@ -262,6 +272,8 @@ void pb_change_noise_filter(int dir);
 float pb_noise_filter_threshold_db(int level);
 
 void pb_change_setting(int setting, int dir);
+void pb_change_volume(int dir);         // adjusts OUTPUT LEVEL (MUTE, -24..0 dB) + toast
+bool pb_output_is_muted(void);
 void pb_change_test_signal(int dir);
 void pb_factory_reset(void);            // first call arms it for 3 s, a second call resets
 
@@ -307,7 +319,7 @@ void pb_value_text(const slot_t *slot, int param_index, char *out, size_t size);
 const char *pb_value_unit(const slot_t *slot, int param_index);
 float pb_value_fraction(const slot_t *slot, int param_index);      // 0..1 for a dial
 int pb_pages(const slot_t *slot);                                   // groups of 4 parameters
-void pb_setting_text(int setting, char *out, size_t size);          // "80 %", "STOMP"
+void pb_setting_text(int setting, char *out, size_t size);          // "OFF", "STOMP", "+3.0 dB"
 
 // Writes value with a fixed number of decimals ("-12.5", "+6"); no printf floats needed.
 void format_fixed(char *out, size_t size, float value, int decimals, bool show_plus);

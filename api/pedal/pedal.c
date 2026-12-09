@@ -21,8 +21,10 @@
 // reach about 1.1 s. A pedal that finds no memory left passes the sound
 // through.
 #include "../board.h"
+#include "../effects/fx_arp.h"
 #include "../effects/fx_biquad.h"
 #include "../effects/fx_boost.h"
+#include "../effects/fx_chiptune.h"
 #include "../effects/fx_chorus.h"
 #include "../effects/fx_compressor.h"
 #include "../effects/fx_delay.h"
@@ -35,6 +37,7 @@
 #include "../effects/fx_phaser.h"
 #include "../effects/fx_reverb.h"
 #include "../effects/fx_tremolo.h"
+#include "../effects/fx_violin.h"
 #include "../pedalboard/pedalboard.h"
 #include "../tuner/pitch.h"
 #include "cybsp.h"
@@ -63,6 +66,9 @@ typedef union {
     fx_tremolo_t tremolo;
     fx_delay_t delay;
     fx_reverb_t reverb;
+    fx_chiptune_t chiptune;
+    fx_violin_t violin;
+    fx_arp_t arp;
 } effect_state_t;
 
 #define EFFECT_MEMORY_BYTES (52U * 1024U)
@@ -70,6 +76,7 @@ static uint8_t effect_memory[EFFECT_MEMORY_BYTES] __attribute__((aligned(4)));
 static uint32_t effect_memory_used;
 
 static volatile int stage_count;
+static volatile bool synth_active;
 static stage_t stages[PB_MAX_PEDALS];
 static effect_state_t effect_states[PB_MAX_PEDALS];
 static int8_t state_types[PB_MAX_PEDALS];       // what each state was set up for (main loop only)
@@ -118,9 +125,12 @@ static void process_stage(int index, float *sample)
     case FX_FLANGE: fx_flanger_process(&state->flanger, sample, sample, 1);       break;
     case FX_PHASER: fx_phaser_process(&state->phaser, sample, sample, 1);         break;
     case FX_TREM:   fx_tremolo_process(&state->tremolo, sample, sample, 1);       break;
-    case FX_DELAY:  fx_delay_process(&state->delay, sample, sample, 1);           break;
-    case FX_REVERB: fx_reverb_process(&state->reverb, sample, sample, 1);         break;
-    default:        break;
+    case FX_DELAY:    fx_delay_process(&state->delay, sample, sample, 1);           break;
+    case FX_REVERB:   fx_reverb_process(&state->reverb, sample, sample, 1);         break;
+    case FX_CHIPTUNE: fx_chiptune_process(&state->chiptune, sample, sample, 1);     break;
+    case FX_VIOLIN:   fx_violin_process(&state->violin, sample, sample, 1);         break;
+    case FX_ARP:      fx_arp_process(&state->arp, sample, sample, 1);               break;
+    default:          break;
     }
 }
 
@@ -132,9 +142,10 @@ __attribute__((optimize("O2")))
 static int32_t process_chain(int32_t sample)
 {
     float value = (float)sample / SAMPLE_FULL_SCALE;
-    // Feed the tuner from the dry input only while the Tuner screen is open,
+    // Feed the pitch detector from the dry input while the Tuner screen is open
+    // or while a pitch-tracked synth pedal (Chiptune / Arpeggiator) is active,
     // with +12 dB (4x) boost so quiet/decaying notes keep full 16-bit resolution.
-    if (pb.screen == SCREEN_TUNER) {
+    if (pb.screen == SCREEN_TUNER || synth_active) {
         pitch_capture_sample((int32_t)(value * (32768.0f * 4.0f)));
     }
     if (input_filter_active) {
@@ -174,8 +185,11 @@ static uint32_t fixed_memory_bytes(int type)
     switch (type) {
     case FX_CHORUS: return CHORUS_BUFFER_SAMPLES * sizeof(float);
     case FX_FLANGE: return FLANGER_BUFFER_SAMPLES * sizeof(float);
-    case FX_REVERB: return fx_reverb_memory_samples((float)AUDIO_SAMPLE_RATE_HZ) * sizeof(int16_t);
-    default:        return 0;
+    case FX_REVERB:   return fx_reverb_memory_samples((float)AUDIO_SAMPLE_RATE_HZ) * sizeof(int16_t);
+    case FX_CHIPTUNE: return CHIPTUNE_ECHO_SAMPLES * sizeof(int16_t);
+    case FX_VIOLIN:   return VIOLIN_MEMORY_BYTES;
+    case FX_ARP:      return ARP_ECHO_SAMPLES * sizeof(int16_t);
+    default:          return 0;
     }
 }
 
@@ -205,9 +219,12 @@ static void set_up_state(int index, int type, void *memory, uint32_t memory_byte
     case FX_FLANGE: fx_flanger_init(&state->flanger, sample_rate, memory, FLANGER_BUFFER_SAMPLES); break;
     case FX_PHASER: fx_phaser_init(&state->phaser, sample_rate);         break;
     case FX_TREM:   fx_tremolo_init(&state->tremolo, sample_rate);       break;
-    case FX_DELAY:  fx_delay_init(&state->delay, sample_rate, memory, memory_bytes / sizeof(int16_t)); break;
-    case FX_REVERB: fx_reverb_init(&state->reverb, sample_rate, memory); break;
-    default:        break;
+    case FX_DELAY:    fx_delay_init(&state->delay, sample_rate, memory, memory_bytes / sizeof(int16_t)); break;
+    case FX_REVERB:   fx_reverb_init(&state->reverb, sample_rate, memory); break;
+    case FX_CHIPTUNE: fx_chiptune_init(&state->chiptune, sample_rate, memory, memory_bytes / sizeof(int16_t)); break;
+    case FX_VIOLIN:   fx_violin_init(&state->violin, sample_rate, memory, memory_bytes); break;
+    case FX_ARP:      fx_arp_init(&state->arp, sample_rate, memory, memory_bytes / sizeof(int16_t)); break;
+    default:          break;
     }
     state_types[index] = (int8_t)type;
 }
@@ -342,6 +359,15 @@ static void send_settings_to_effect(int index, const slot_t *slot)
         fx_reverb_set_tone(&state->reverb, v[2]);
         fx_reverb_set_pre_delay(&state->reverb, v[3]);
         break;
+    case FX_CHIPTUNE:
+    case FX_VIOLIN:
+        break;
+    case FX_ARP:
+        fx_arp_set_rate(&state->arp, v[0]);
+        fx_arp_set_mode(&state->arp, (fx_arp_mode_t)option_index(v[1]));
+        fx_arp_set_voice(&state->arp, (fx_arp_voice_t)option_index(v[2]));
+        fx_arp_set_mix(&state->arp, v[3]);
+        break;
     default:
         break;
     }
@@ -352,7 +378,7 @@ static float db_to_gain(float decibels) { return fx_db_to_gain(decibels); }
 static bool output_is_muted(void)
 {
     const bool tuning = pb.screen == SCREEN_TUNER && (int)pb.settings[SETTING_TUNER_MUTE] == TUNER_MUTE_ON;
-    return tuning;
+    return tuning || pb_output_is_muted();
 }
 
 // The System screen's test signal replaces the guitar at the output. Only
@@ -414,19 +440,89 @@ void pedal_apply_board(void)
         send_settings_to_effect(index, &pb.board[index]);
     }
 
+    bool any_synth = false;
     __disable_irq();
     for (int index = 0; index < pb.board_count; index++) {
         stages[index].type = pb.board[index].type;
         stages[index].on = pb.board[index].on;
+        if (stages[index].on && (stages[index].type == FX_CHIPTUNE || stages[index].type == FX_ARP)) {
+            any_synth = true;
+        }
     }
     stage_count = pb.board_count;
+    synth_active = any_synth;
     __enable_irq();
 
     input_gain.target = db_to_gain(pb.settings[SETTING_INPUT_TRIM]);
-    output_gain.target = output_is_muted() ? 0.0f : db_to_gain(pb.settings[SETTING_OUTPUT_LEVEL]);
+    float out_db = pb.settings[SETTING_OUTPUT_LEVEL];
+    if (out_db > OUTPUT_LEVEL_MAX_DB) { out_db = OUTPUT_LEVEL_MAX_DB; }
+    output_gain.target = output_is_muted() ? 0.0f : db_to_gain(out_db);
     apply_global_eq();
     apply_noise_filter();
     apply_test_signal();
+}
+
+void pedal_poll_synth(uint32_t now_ms)
+{
+    enum {
+        SYNTH_POLL_INTERVAL_MS = 4u,
+        SYNTH_PITCH_HOLD_MS    = 250u,
+    };
+    static uint32_t last_poll_ms;
+    static uint32_t last_valid_ms;
+    static bool     has_lock;
+    static float    locked_hz;
+    static bool     has_pending;
+    static float    pending_hz;
+
+    if (!synth_active || pb.screen == SCREEN_TUNER) {
+        has_lock = false;
+        has_pending = false;
+        return;
+    }
+    if (now_ms - last_poll_ms < SYNTH_POLL_INTERVAL_MS) { return; }
+    last_poll_ms = now_ms;
+
+    float hz = 0.0f;
+    float dip = 1.0f;
+    bool measured = pitch_measure_fast(&hz, &dip);
+    if (measured) {
+        last_valid_ms = now_ms;
+        if (!has_lock) {
+            /* Coming from silence: lock immediately on the first clean YIN frame. */
+            locked_hz = hz;
+            has_lock = true;
+            has_pending = false;
+        } else if (hz >= locked_hz * 0.922f && hz <= locked_hz * 1.084f) {
+            /* Within ~140 cents: smooth bends and vibrato immediately. */
+            locked_hz = 0.72f * hz + 0.28f * locked_hz;
+            has_pending = false;
+        } else if (dip < 0.075f) {
+            /* Very clean periodic waveform: snap immediately to the new note. */
+            locked_hz = hz;
+            has_pending = false;
+        } else if (has_pending && hz >= pending_hz * 0.957f && hz <= pending_hz * 1.045f) {
+            /* Two agreeing frames (~4 ms apart): snap cleanly to the new note. */
+            locked_hz = 0.5f * (pending_hz + hz);
+            has_pending = false;
+        } else {
+            pending_hz = hz;
+            has_pending = true;
+        }
+    } else if (has_lock && (now_ms - last_valid_ms > SYNTH_PITCH_HOLD_MS)) {
+        has_lock = false;
+        has_pending = false;
+    }
+
+    const int count = stage_count;
+    for (int i = 0; i < count; i++) {
+        if (!stages[i].on) { continue; }
+        if (stages[i].type == FX_CHIPTUNE) {
+            fx_chiptune_set_pitch(&effect_states[i].chiptune, has_lock, locked_hz);
+        } else if (stages[i].type == FX_ARP) {
+            fx_arp_set_pitch(&effect_states[i].arp, has_lock, locked_hz);
+        }
+    }
 }
 
 void init_pedal(void)

@@ -47,10 +47,6 @@
 
 #define PULSE_PERIOD_MS   1800
 
-// The red warning badge shown while the test signal replaces the guitar.
-#define COLOR_WARNING_BG   0x3d1311
-#define COLOR_WARNING_TEXT 0xff6a5c
-
 // ---- header ----
 
 static void draw_preset_box_and_name(void)
@@ -72,8 +68,14 @@ static void draw_preset_box_and_name(void)
 
 static void draw_test_signal_badge(void)
 {
-    if (pb.system.test_signal == TEST_SIGNAL_OFF) return;
-    const char *text = pb.system.test_signal == TEST_SIGNAL_MUTE ? "OUTPUT MUTED" : "TEST TONE 1 kHz";
+    const char *text = NULL;
+    if (pb.system.test_signal != TEST_SIGNAL_OFF) {
+        text = pb.system.test_signal == TEST_SIGNAL_MUTE ? "OUTPUT MUTED" : "TEST TONE 1 kHz";
+    } else if (pb_output_is_muted()) {
+        text = "VOLUME MUTED";
+    } else {
+        return;
+    }
     gfx_round_rect(336, 6, 128, 20, 4, COLOR_WARNING_BG);
     gfx_text(text, 400, 17,
              TEXT_STYLE(font_small, COLOR_WARNING_TEXT, .align = ALIGN_CENTER, .baseline = BASELINE_MIDDLE,
@@ -149,7 +151,7 @@ static void draw_stage_pedal(const slot_t *slot, float x, float width)
     const float y = TILE_TOP, height = TILE_HEIGHT;
     const float cx = x + width / 2.0f;
     const rgb_t body = slot->on ? info->color : kit_shade(info->color, 0.28f);
-    const rgb_t ink = slot->on ? (kit_is_light(info->color) ? 0x101317 : COLOR_WHITE) : COLOR_MUTED;
+    const rgb_t ink = slot->on ? (kit_is_light(info->color) ? 0x101317 : COLOR_WHITE) : 0x8c959e;
 
     gfx_round_rect(x + 4, y + 5, width, height, 10, COLOR_SHADOW);
     gfx_round_rect(x, y, width, height, 10, body);
@@ -173,7 +175,7 @@ static void draw_stage_pedal(const slot_t *slot, float x, float width)
             gfx_circle(kx, ky, radius + 1.2f, kit_shade(body, 0.45f));
             gfx_circle(kx, ky, radius, COLOR_MINI_KNOB);
             kit_point_at(kx, ky, radius - 1.2f, kit_knob_angle(pb_value_fraction(slot, n)), &px, &py);
-            gfx_line(kx, ky, px, py, 2.2f, COLOR_CREAM);
+            gfx_line(kx, ky, px, py, 2.2f, COLOR_MINI_KNOB_POINTER);
         }
     } else {
         const float dx = fminf(19.0f, width * 0.25f);
@@ -187,7 +189,7 @@ static void draw_stage_pedal(const slot_t *slot, float x, float width)
             gfx_circle(kx, ky, radius + 1.0f, kit_shade(body, 0.45f));
             gfx_circle(kx, ky, radius, COLOR_MINI_KNOB);
             kit_point_at(kx, ky, radius - 1.2f, kit_knob_angle(pb_value_fraction(slot, n)), &px, &py);
-            gfx_line(kx, ky, px, py, 2.2f, COLOR_CREAM);
+            gfx_line(kx, ky, px, py, 2.2f, COLOR_MINI_KNOB_POINTER);
         }
     }
 
@@ -213,7 +215,7 @@ static void draw_fs_badge(int index, float cx, bool on)
     const float x = cx - w / 2.0f;
     const bool is_preset_fs = (index == 0) && ((int)pb.settings[SETTING_FOOTSWITCH] == FOOTSWITCH_PRESET);
     const rgb_t edge = on ? COLOR_ENGAGED : COLOR_PANEL_EDGE;
-    const rgb_t fill = on ? 0x132018 : COLOR_PANEL;
+    const rgb_t fill = on ? COLOR_ENGAGED_BG : COLOR_PANEL;
     const rgb_t label_col = on ? COLOR_CREAM : COLOR_MUTED;
 
     gfx_round_rect(x, FS_BADGE_TOP, w, FS_BADGE_HEIGHT, 6, is_preset_fs ? COLOR_AMBER_DIM : edge);

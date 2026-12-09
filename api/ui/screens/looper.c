@@ -12,8 +12,8 @@
 //   Knob 1 press: back to home
 //   Knob 2 press: clear current loop (press again within 3 s to confirm)
 //   Knob 3 press: clear all loops (press again within 3 s to confirm)
-//   Knob 4 turn:  loop volume
 //   Knob 4 press: back to the menu
+//   Knob 5 turn:  loop volume
 //
 // All footswitch presses are handled in main_helpers.c (urgent ones in PendSV
 // so loop length and layering stay exact during SD card writes).
@@ -201,11 +201,11 @@ static void draw_hint(const state_view_t *view)
 
 static void draw_volume(void)
 {
-    const bool turning = kit_recently_turned(3, 1500);
+    const bool turning = kit_recently_turned(4, 1500);
     char text[8];
     snprintf(text, sizeof text, "%d %%", pb.looper.volume_percent);
-    gfx_text("LOOP VOLUME", LEFT, VOLUME_Y, TEXT_STYLE(font_mid, turning ? COLOR_AMBER : COLOR_LABEL,
-                                                       .baseline = BASELINE_MIDDLE, .letter_spacing = 1));
+    gfx_text("K5 VOLUME", LEFT, VOLUME_Y, TEXT_STYLE(font_mid, turning ? COLOR_AMBER : COLOR_LABEL,
+                                                     .baseline = BASELINE_MIDDLE, .letter_spacing = 1));
     draw_bar(VOLUME_BAR_LEFT, VOLUME_Y - 5, VOLUME_BAR_WIDTH, 10, (float)pb.looper.volume_percent / 100.0f,
              turning ? COLOR_AMBER : COLOR_LABEL);
     gfx_text(text, RIGHT, VOLUME_Y, TEXT_STYLE(font_title, COLOR_CREAM, .align = ALIGN_RIGHT, .baseline = BASELINE_MIDDLE));
@@ -228,19 +228,19 @@ void screen_looper_draw(void)
                                    .highlight = pb_looper_erase_is_armed() };
     const soft_key_t clear_all_key = { .press = pb_looper_erase_all_is_armed() ? "CONFIRM" : "CLEAR ALL",
                                        .highlight = pb_looper_erase_all_is_armed() };
-    const soft_key_t volume_key = { .turn = "VOLUME", .press = "BACK", .highlight = kit_recently_turned(3, 1500) };
+    const soft_key_t back_key = { .press = "BACK" };
     const soft_key_t *const keys[4] = {
         &home_key,
         has_loop() ? &clear_key : NULL,
         has_any_loop() ? &clear_all_key : NULL,
-        &volume_key,
+        &back_key,
     };
     kit_draw_soft_keys(keys);
 }
 
 void screen_looper_input(const pb_event_t *event)
 {
-    if (event->type == PB_EVENT_TURN && event->knob == 3) { pb_change_looper_volume(event->dir); }
+    if (event->type == PB_EVENT_TURN && event->knob == 4) { pb_change_looper_volume(event->dir); }
     if (event->type != PB_EVENT_PRESS) { return; }
     switch (event->knob) {
     case 0: pb_go_home(); break;
