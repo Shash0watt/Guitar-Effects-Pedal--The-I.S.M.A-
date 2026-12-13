@@ -22,7 +22,8 @@
 
 #include <math.h>
 
-#define FRAME_INTERVAL_MS       50u
+#define FRAME_INTERVAL_MS          50u
+#define CONFETTI_FRAME_INTERVAL_MS 33u  // smoother animation while the confetti easter egg plays
 #define TUNER_INTERVAL_MS       20u     // 50 Hz tuner updates for snappy response
 #define CPU_LOAD_INTERVAL_MS    500u
 #define DISPLAY_CHECK_MS        1000u   // how often to make sure the display is still awake
@@ -280,7 +281,8 @@ void ui_poll(void)
     update_cpu_load();
     keep_display_running();
 
-    if (events_this_millisecond || now_ms - last_frame_ms >= FRAME_INTERVAL_MS) {
+    const uint32_t frame_interval = pb_confetti_active() ? CONFETTI_FRAME_INTERVAL_MS : FRAME_INTERVAL_MS;
+    if (events_this_millisecond || now_ms - last_frame_ms >= frame_interval) {
         last_frame_ms = now_ms;
         const uint32_t start_cycle = DWT->CYCCNT;
         ui_render_frame();

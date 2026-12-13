@@ -51,18 +51,18 @@ static int16_t *take_line(fx_reverb_line_t *line, int16_t *memory, uint32_t capa
 }
 
 /* A line's index can be past a new, shorter length for a moment: wrap it. */
-static inline int16_t *line_slot(fx_reverb_line_t *line)
+static inline __attribute__((always_inline)) int16_t *line_slot(fx_reverb_line_t *line)
 {
     if (line->index >= line->length) line->index = 0;
     return &line->buffer[line->index];
 }
 
-static inline void line_step(fx_reverb_line_t *line)
+static inline __attribute__((always_inline)) void line_step(fx_reverb_line_t *line)
 {
     if (++line->index >= line->length) line->index = 0;
 }
 
-static inline int16_t to_stored(float value)
+static inline __attribute__((always_inline)) int16_t to_stored(float value)
 {
     return (int16_t)(fx_clamp(value, -1.99f, 1.99f) * STORE_SCALE);
 }

@@ -2,10 +2,11 @@
 
 #include <string.h>
 
+#define ARP_SIDECHAIN_HPF_HZ    180.0f      /* detector ignores 60/120 Hz mains hum */
 #define ARP_ENV_ATTACK_MS       1.5f
 #define ARP_ENV_RELEASE_MS      55.0f
-#define ARP_NOTE_ON_THRESH      0.00035f    /* ~-69 dBFS (passive guitar friendly) */
-#define ARP_NOTE_OFF_THRESH     0.00016f    /* ~-76 dBFS */
+#define ARP_NOTE_ON_THRESH      0.0012f     /* ~-58 dBFS (post-180 Hz sidechain HPF) */
+#define ARP_NOTE_OFF_THRESH     0.00055f    /* ~-65 dBFS */
 #define ARP_GATE_OPEN_MS        4.0f
 #define ARP_GATE_CLOSE_MS       60.0f
 
@@ -86,6 +87,7 @@ void fx_arp_init(fx_arp_t *state, float sample_rate, int16_t *buffer, uint32_t l
     state->root_hz      = 220.0f;
     state->last_note_hz = 220.0f;
 
+    state->det_hpf_coeff     = fx_one_pole_coefficient(ARP_SIDECHAIN_HPF_HZ, sample_rate);
     state->env_attack        = ms_coeff(ARP_ENV_ATTACK_MS, sample_rate);
     state->env_release       = ms_coeff(ARP_ENV_RELEASE_MS, sample_rate);
     state->gate_open_coeff   = ms_coeff(ARP_GATE_OPEN_MS, sample_rate);
@@ -152,8 +154,9 @@ void fx_arp_process(fx_arp_t *state, const float *input, float *output, uint32_t
     for (uint32_t index = 0; index < num_samples; index++) {
         float x = input[index];
 
-        /* 1. Envelope gate from live guitar input */
-        float mag = fabsf(x);
+        /* 1. Hum-immune envelope gate from live guitar input */
+        state->det_lp += state->det_hpf_coeff * (x - state->det_lp);
+        float mag = fabsf(x - state->det_lp);
         float erate = (mag > state->env_raw) ? state->env_attack : state->env_release;
         state->env_raw += erate * (mag - state->env_raw);
 

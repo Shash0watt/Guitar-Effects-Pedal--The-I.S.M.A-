@@ -29,7 +29,7 @@ void fx_tremolo_set_shape(fx_tremolo_t *state, fx_tremolo_shape_t shape)
 }
 
 /* 0..1 */
-static inline float lfo_value(uint8_t shape, float phase)
+static inline __attribute__((always_inline)) float lfo_value(uint8_t shape, float phase)
 {
     switch (shape) {
     case TREMOLO_TRIANGLE: return 0.5f + 0.5f * fx_triangle(phase);

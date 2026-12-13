@@ -29,6 +29,7 @@ uint32_t ui_render_frame(void)
     gfx_begin_frame();
     gfx_rect(0, 0, GFX_WIDTH, GFX_HEIGHT, COLOR_BACKGROUND);
     if (pb.screen < SCREEN_COUNT) { SCREENS[pb.screen].draw(); }
+    kit_draw_confetti();
     return gfx_finish_frame();
 }
 

@@ -577,3 +577,123 @@ void kit_draw_dial(float cx, float cy, float fraction, rgb_t pointer_color, floa
     kit_point_at(cx, cy, radius - 3, angle, &x1, &y1);
     gfx_line(x0, y0, x1, y1, 4, pointer_color);
 }
+
+
+// ============================================================================
+// Confetti easter egg (triggered by pressing Encoder 5)
+// ============================================================================
+
+#define CONFETTI_COUNT      56
+#define CONFETTI_DRAG       2.6f
+#define CONFETTI_FADE_MS    260u
+
+static uint32_t confetti_hash(uint32_t x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+static float confetti_unit(uint32_t h)
+{
+    return (float)(h & 0xFFFFu) * (1.0f / 65535.0f);
+}
+
+void kit_draw_confetti(void)
+{
+    if (!pb_confetti_active()) { return; }
+
+    static const rgb_t COLORS[8] = {
+        0xff3b5c,   // coral red
+        0xffb800,   // gold
+        0x00c2ff,   // electric cyan
+        0x22d96c,   // emerald green
+        0xff4fd8,   // vivid magenta
+        0x9359ff,   // violet
+        0xff7426,   // tangerine
+        0x00d9b8,   // bright teal
+    };
+
+    const uint32_t now_ms = kit_now();
+    const float elapsed_s = (float)(now_ms - pb.confetti.start_ms) * 0.001f;
+    const uint32_t remaining_ms = pb.confetti.until - now_ms;
+    const float end_scale = remaining_ms < CONFETTI_FADE_MS
+                          ? (float)remaining_ms / (float)CONFETTI_FADE_MS
+                          : 1.0f;
+    if (end_scale <= 0.1f) { return; }
+
+    const uint32_t base_seed = pb.confetti.seed;
+
+    for (int i = 0; i < CONFETTI_COUNT; i++) {
+        const uint32_t h0 = confetti_hash(base_seed ^ ((uint32_t)i * 0x9e3779b9u));
+        const uint32_t h1 = confetti_hash(h0 + 0x85ebca6bu);
+        const uint32_t h2 = confetti_hash(h1 + 0xc2b2ae35u);
+        const uint32_t h3 = confetti_hash(h2 + 0x27d4eb2fu);
+
+        const float delay = confetti_unit(h0) * 0.12f;
+        const float t = elapsed_s + 0.045f - delay;
+        if (t <= 0.0f) { continue; }
+
+        const float u_vx     = confetti_unit(h0 >> 16);
+        const float u_vy     = confetti_unit(h1);
+        const float u_fall   = confetti_unit(h1 >> 16);
+        const float u_sway   = confetti_unit(h2);
+        const float u_spin   = confetti_unit(h2 >> 16);
+        const float u_tumble = confetti_unit(h3);
+        const float u_size   = confetti_unit(h3 >> 16);
+
+        float x0, vx0, vy0;
+        const int cannon = i % 3;
+        if (cannon == 0) {
+            // Bottom-left popper firing up and right across the screen.
+            x0 = 18.0f + u_sway * 14.0f;
+            vx0 = 140.0f + u_vx * 920.0f;
+            vy0 = -(560.0f + u_vy * 540.0f);
+        } else if (cannon == 1) {
+            // Bottom-right popper firing up and left across the screen.
+            x0 = (GFX_WIDTH - 18.0f) - u_sway * 14.0f;
+            vx0 = -(140.0f + u_vx * 920.0f);
+            vy0 = -(560.0f + u_vy * 540.0f);
+        } else {
+            // Center fountain filling the middle and upper arc.
+            x0 = (GFX_WIDTH * 0.5f) + (u_sway - 0.5f) * 90.0f;
+            vx0 = (u_vx - 0.5f) * 1160.0f;
+            vy0 = -(620.0f + u_vy * 520.0f);
+        }
+
+        const float y0 = (float)GFX_HEIGHT - 4.0f;
+        const float v_term = 148.0f + u_fall * 72.0f;
+        const float e = expf(-CONFETTI_DRAG * t);
+        const float drag_t = (1.0f - e) / CONFETTI_DRAG;
+
+        const float sway_amp = 14.0f + u_sway * 22.0f;
+        const float sway_freq = 4.5f + u_fall * 4.5f;
+        const float sway_phase = u_spin * 6.2831853f;
+
+        const float x = x0 + vx0 * drag_t + sway_amp * sinf(sway_freq * t + sway_phase) * (1.0f - e);
+        const float y = y0 + (vy0 - v_term) * drag_t + v_term * t;
+
+        if (x < -12.0f || x > (float)GFX_WIDTH + 12.0f || y < -12.0f || y > (float)GFX_HEIGHT + 12.0f) {
+            continue;
+        }
+
+        const rgb_t base_color = COLORS[((uint32_t)i + (base_seed & 7u)) & 7u];
+        if ((i & 3) == 0) {
+            const float radius = (2.3f + u_size * 1.4f) * end_scale;
+            gfx_circle(x, y, radius, base_color);
+        } else {
+            const float spin_dir = (h2 & 1u) ? 1.0f : -1.0f;
+            const float spin_angle = u_spin * 6.2831853f + spin_dir * (4.0f + u_tumble * 7.0f) * t;
+            const float tumble = fabsf(cosf(u_tumble * 6.2831853f + (6.0f + u_spin * 8.0f) * t));
+            const float half_len = (3.8f + u_size * 2.2f) * end_scale;
+            const float thickness = (1.5f + 3.5f * tumble) * end_scale;
+            const float hx = half_len * cosf(spin_angle);
+            const float hy = half_len * sinf(spin_angle);
+            const rgb_t color = kit_shade(base_color, 0.78f + 0.32f * tumble);
+            gfx_line(x - hx, y - hy, x + hx, y + hy, thickness, color);
+        }
+    }
+}

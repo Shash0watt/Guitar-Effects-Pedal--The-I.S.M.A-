@@ -149,10 +149,11 @@ bool button_was_pressed(int index);      // true once per press (a footswitch: p
 
 
 // === Expression pedal (api/expression_pedal) ===
-// A foot pedal that works like a knob. For now it is the volume, after the
-// effects and before the looper (api/pedal).
+// A foot pedal that works like a knob. Controls volume post-effects / pre-looper
+// by default, and automatically drives WAH / WHAMMY whenever either is active.
 
 void poll_expression_pedal(void);           // part of poll_inputs()
+void print_expression_pedal_status(void);   // call from the main loop
 bool expression_pedal_is_connected(void);
 float expression_pedal_position(void);      // 0 = foot off (up) .. 1 = fully pressed
 // The volume for the position, 1 (heel) .. 0 (toe), even in loudness along the

@@ -47,6 +47,7 @@ typedef uint32_t rgb_t;
 
 typedef enum {
     FX_GATE, FX_COMP, FX_BOOST, FX_DRIVE, FX_DIST, FX_FUZZ, FX_EQ,
+    FX_WAH, FX_WHAMMY,
     FX_CHORUS, FX_FLANGE, FX_PHASER, FX_TREM, FX_DELAY, FX_REVERB,
     FX_CHIPTUNE, FX_VIOLIN, FX_ARP,
     FX_TYPE_COUNT,
@@ -212,6 +213,12 @@ typedef struct {
 
     struct { char text[40]; uint32_t until; } toast;
 
+    struct {
+        uint32_t start_ms;
+        uint32_t until;
+        uint32_t seed;
+    } confetti;
+
     pb_moment_t last_turn;
     pb_moment_t last_press;
 } pb_state_t;
@@ -245,6 +252,8 @@ void pb_set_time(uint32_t time_ms);
 void pb_go(screen_id_t screen);
 void pb_go_home(void);
 void pb_toast(const char *text, uint32_t duration_ms);
+void pb_trigger_confetti(void);
+bool pb_confetti_active(void);
 
 void pb_load_preset(int index);
 void pb_next_preset(void);

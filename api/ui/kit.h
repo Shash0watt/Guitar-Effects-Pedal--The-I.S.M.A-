@@ -132,6 +132,7 @@ void kit_draw_header(const char *const *crumbs, int count);
 // "02 CRUNCH" with an amber dot when edited, at x (align left or right), y = 17.
 void kit_draw_preset_tag(float x, text_align_t align);
 void kit_draw_toast(void);
+void kit_draw_confetti(void);
 
 // What an encoder does on this screen. NULL turn/press = not shown.
 typedef struct {

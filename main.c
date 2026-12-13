@@ -52,8 +52,9 @@
 //   BUTTON2 (P15.12)    home: next pedal; elsewhere: back to home
 //   footswitches 1-4    P0.15, P0.14, P0.13, P0.12: pedals 1-4 on/off
 //
-// Expression pedal (P14.2): volume, after the effects and before the looper, so a
-// playing loop keeps its level. Foot off or unplugged: unchanged. Fully pressed: silent.
+// Expression pedal (P14.2): volume post-effects / pre-looper by default (foot off
+// or unplugged = unchanged, fully pressed = silent). When a WAH or WHAMMY pedal is
+// active on the board, the expression pedal controls it instead of volume.
 //
 // The looper (api/looper) has a screen in the menu. On it, two footswitches work
 // the looper instead of their pedals:
@@ -116,6 +117,7 @@ int main(void)
         freeze_monitor_step(LOOP_STEP_BUTTONS);
         handle_buttons();
         print_encoder_presses();
+        print_expression_pedal_status();
         freeze_monitor_step(LOOP_STEP_SCREEN);
         ui_poll();
         freeze_monitor_step(LOOP_STEP_LOOPER);

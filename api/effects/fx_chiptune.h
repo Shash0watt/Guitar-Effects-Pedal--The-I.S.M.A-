@@ -34,6 +34,10 @@ typedef struct {
     float current_hz;
     float pitch_glide_coeff;
 
+    /* Sidechain 180 Hz HPF so 60/120 Hz hum can't trigger phantom notes. */
+    float det_lp;
+    float det_hpf_coeff;
+
     /* Snappy retro envelope following guitar dynamics. */
     float env_raw;
     float env_attack;

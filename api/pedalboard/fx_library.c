@@ -1,4 +1,4 @@
-// The 16 effects the pedalboard offers, their settings and factory values.
+// The 18 effects the pedalboard offers, their settings and factory values.
 // Same table as the prototype (ui-prototype/pedalboard/core.js LIB).
 // The audio side (api/pedal) has DSP for all of them (api/effects).
 // DELAY's TIME and REVERB's PRE-DLY stop where the effect memory does (see
@@ -15,6 +15,8 @@
     { .label = label_text, .unit = "", .minimum = 0, .maximum = COUNT(option_list) - 1, .step = 1, \
       .default_value = start, .show_plus = false, .options = option_list, .option_count = COUNT(option_list) }
 
+static const char *const WAH_RANGES[] = { "CLASSIC", "DEEP", "BRIGHT" };
+static const char *const WHAMMY_MODES[] = { "+1 OCT", "+2 OCT", "-1 OCT", "-2 OCT", "+5TH", "-4TH", "OCT+-" };
 static const char *const PHASER_STAGES[] = { "4", "6", "8", "12" };
 static const char *const TREMOLO_SHAPES[] = { "SINE", "TRI", "SQUARE" };
 static const char *const REVERB_TYPES[] = { "ROOM", "HALL", "PLATE", "SPRING" };
@@ -46,6 +48,14 @@ static const fx_param_t FUZZ_PARAMS[] = {
 static const fx_param_t EQ_PARAMS[] = {
     NUMBER("BASS", "dB", -12, 12, 0.5f, 0, true), NUMBER("MID", "dB", -12, 12, 0.5f, 2, true),
     NUMBER("TREBLE", "dB", -12, 12, 0.5f, -1, true), NUMBER("LEVEL", "dB", -12, 12, 0.5f, 0, true),
+};
+static const fx_param_t WAH_PARAMS[] = {
+    NUMBER("SWEEP", "%", 0, 100, 5, 50, false), NUMBER("Q", "", 1.5f, 8.0f, 0.5f, 4.5f, false),
+    CHOICE("RANGE", WAH_RANGES, 0), NUMBER("MIX", "%", 0, 100, 5, 100, false),
+};
+static const fx_param_t WHAMMY_PARAMS[] = {
+    CHOICE("MODE", WHAMMY_MODES, 0), NUMBER("PEDAL", "%", 0, 100, 5, 100, false),
+    NUMBER("MIX", "%", 0, 100, 5, 100, false), NUMBER("TONE", "", 0, 10, 0.5f, 7, false),
 };
 static const fx_param_t CHORUS_PARAMS[] = {
     NUMBER("RATE", "Hz", 0.1f, 5, 0.1f, 0.8f, false), NUMBER("DEPTH", "%", 0, 100, 5, 45, false),
@@ -93,6 +103,8 @@ const fx_info_t FX_LIBRARY[FX_TYPE_COUNT] = {
     [FX_DIST]   = EFFECT("DIST",   "DISTORTION",  "GAIN",       0xc4692a, "Tight, high-gain crunch for riffs and leads.", DIST_PARAMS),
     [FX_FUZZ]   = EFFECT("FUZZ",   "FUZZ",        "GAIN",       0x6f4aa0, "Thick, saturated, vintage silicon fuzz.", FUZZ_PARAMS),
     [FX_EQ]     = EFFECT("EQ",     "GRAPHIC EQ",  "TONE",       0x7d8791, "Shapes bass, mids and treble after the dirt.", EQ_PARAMS),
+    [FX_WAH]    = EFFECT("WAH",    "CRYBABY WAH", "FILTER",     0xd4a017, "Vocal resonant sweep driven by the expression pedal.", WAH_PARAMS),
+    [FX_WHAMMY] = EFFECT("WHAMMY", "WHAMMY",      "PITCH",      0xc82424, "Expression pitch bender and octave shifter.", WHAMMY_PARAMS),
     [FX_CHORUS] = EFFECT("CHORUS", "CHORUS",      "MODULATION", 0x2a8a85, "Shimmer and width from a gently detuned copy.", CHORUS_PARAMS),
     [FX_FLANGE] = EFFECT("FLANGE", "FLANGER",     "MODULATION", 0x9a2f63, "Jet-plane sweep from a short, moving delay.", FLANGE_PARAMS),
     [FX_PHASER] = EFFECT("PHASER", "PHASER",      "MODULATION", 0xd07a26, "Swirling notches that sweep through the sound.", PHASER_PARAMS),

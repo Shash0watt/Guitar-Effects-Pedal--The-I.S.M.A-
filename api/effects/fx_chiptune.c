@@ -2,10 +2,11 @@
 
 #include <string.h>
 
+#define CHIP_SIDECHAIN_HPF_HZ   180.0f      /* detector ignores 60/120 Hz mains hum */
 #define CHIP_ENV_ATTACK_MS      1.2f
 #define CHIP_ENV_RELEASE_MS     40.0f
-#define CHIP_NOTE_ON_THRESH     0.00035f    /* ~-69 dBFS (passive guitar friendly) */
-#define CHIP_NOTE_OFF_THRESH    0.00016f    /* ~-76 dBFS */
+#define CHIP_NOTE_ON_THRESH     0.0012f     /* ~-58 dBFS (post-180 Hz sidechain HPF) */
+#define CHIP_NOTE_OFF_THRESH    0.00055f    /* ~-65 dBFS */
 #define CHIP_AMP_ATTACK_MS      2.0f        /* razor-sharp retro note start */
 #define CHIP_AMP_RELEASE_MS     28.0f       /* crisp arcade cutoff */
 
@@ -58,7 +59,8 @@ void fx_chiptune_init(fx_chiptune_t *state, float sample_rate, int16_t *buffer, 
     state->current_hz        = 220.0f;
     state->pitch_glide_coeff = ms_coeff(1.5f, sample_rate);
 
-    state->env_attack  = ms_coeff(CHIP_ENV_ATTACK_MS, sample_rate);
+    state->det_hpf_coeff = fx_one_pole_coefficient(CHIP_SIDECHAIN_HPF_HZ, sample_rate);
+    state->env_attack    = ms_coeff(CHIP_ENV_ATTACK_MS, sample_rate);
     state->env_release = ms_coeff(CHIP_ENV_RELEASE_MS, sample_rate);
     state->amp_attack  = ms_coeff(CHIP_AMP_ATTACK_MS, sample_rate);
     state->amp_release = ms_coeff(CHIP_AMP_RELEASE_MS, sample_rate);
@@ -93,8 +95,10 @@ void fx_chiptune_process(fx_chiptune_t *state, const float *input, float *output
     const float inv_sr = state->inv_sample_rate;
 
     for (uint32_t index = 0; index < num_samples; index++) {
-        /* 1. Envelope gate from live guitar input */
-        float mag = fabsf(input[index]);
+        /* 1. Hum-immune envelope gate from live guitar input */
+        float x = input[index];
+        state->det_lp += state->det_hpf_coeff * (x - state->det_lp);
+        float mag = fabsf(x - state->det_lp);
         float erate = (mag > state->env_raw) ? state->env_attack : state->env_release;
         state->env_raw += erate * (mag - state->env_raw);
 

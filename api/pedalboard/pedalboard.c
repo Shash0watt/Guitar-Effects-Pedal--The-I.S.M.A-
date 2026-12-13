@@ -11,6 +11,7 @@ volatile bool pb_audio_dirty = true;
 bool pb_save_wanted;
 
 #define TOAST_MS            1500u
+#define CONFETTI_MS         3400u
 #define RESET_ARM_MS        3000u
 #define ERASE_ARM_MS        3000u
 #define LOOPER_VOLUME_STEP  5
@@ -199,6 +200,20 @@ void pb_toast(const char *text, uint32_t duration_ms)
 {
     snprintf(pb.toast.text, sizeof(pb.toast.text), "%s", text);
     pb.toast.until = now() + duration_ms;
+}
+
+void pb_trigger_confetti(void)
+{
+    pb.confetti.start_ms = now();
+    pb.confetti.until = now() + CONFETTI_MS;
+    pb.confetti.seed = pb.confetti.seed * 1664525u + 1013904223u + now();
+}
+
+bool pb_confetti_active(void)
+{
+    if (pb.confetti.until == pb.confetti.start_ms) { return false; }
+    return (int32_t)(pb.confetti.until - now()) > 0 &&
+           (int32_t)(now() - pb.confetti.start_ms) >= 0;
 }
 
 
@@ -620,7 +635,7 @@ bool pb_handle_global_input(const pb_event_t *event)
         }
         return false;
     case PB_EVENT_PRESS:
-        if (event->knob == 4) { return true; }   // Knob 5 press has no functionality
+        if (event->knob == 4) { pb_trigger_confetti(); return true; }
         return false;
     case PB_EVENT_FOOTSWITCH:
         if (pb.screen == SCREEN_TUNER) { pb_leave_tuner(); return true; }

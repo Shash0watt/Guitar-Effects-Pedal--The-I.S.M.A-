@@ -42,6 +42,10 @@
 typedef struct {
     float sample_rate;
 
+    /* 2-pole 260 Hz sidechain HPF so 60/120 Hz hum can't open the gate or swell. */
+    fx_biquad_coefficients_t det_hpf_coeff;
+    fx_biquad_state_t        det_hpf_state;
+
     /* Pick-erasing bow auto-swell + transparent clean sustainer. */
     float env_fast;
     float env_slow;

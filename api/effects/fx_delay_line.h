@@ -20,7 +20,7 @@ typedef struct {
     uint32_t write_index;     /* where the next sample goes */
 } fx_delay_line_t;
 
-static inline void fx_delay_line_write(fx_delay_line_t *line, float sample)
+static inline __attribute__((always_inline)) void fx_delay_line_write(fx_delay_line_t *line, float sample)
 {
     if (!line->buffer) return;
     line->buffer[line->write_index] = sample;
@@ -29,7 +29,7 @@ static inline void fx_delay_line_write(fx_delay_line_t *line, float sample)
 
 /* The sample written `delay` samples before the newest one (1 = the newest).
  * delay must be 1 .. length - 2. */
-static inline float fx_delay_line_read(const fx_delay_line_t *line, float delay)
+static inline __attribute__((always_inline)) float fx_delay_line_read(const fx_delay_line_t *line, float delay)
 {
     if (!line->buffer) return 0.0f;
     float position = (float)line->write_index - delay;

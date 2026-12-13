@@ -56,6 +56,10 @@ typedef struct {
     float root_hz;
     float last_note_hz;
 
+    /* Sidechain 180 Hz HPF so 60/120 Hz hum can't trigger phantom arpeggios. */
+    float det_lp;
+    float det_hpf_coeff;
+
     /* Guitar input gate + overall sustain envelope. */
     float env_raw;
     float env_attack;

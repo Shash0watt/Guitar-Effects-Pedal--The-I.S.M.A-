@@ -1,8 +1,8 @@
 // The pedal's audio: runs the pedalboard's chain (api/pedalboard) on the live
 // sound, one sample at a time, inside the audio interrupt.
 //
-//   input -> input trim -> each pedal that is on, in board order -> output level
-//         -> expression pedal volume -> output
+//   input -> input trim -> each pedal that is on, in board order -> global EQ
+//         -> output level -> expression volume (when no Wah/Whammy is active) -> output
 //
 // Every pedal in the library has DSP (api/effects). The settings on the
 // screen are in real units (dB, ms, %...) and go to the effects as they are,
@@ -38,6 +38,8 @@
 #include "../effects/fx_reverb.h"
 #include "../effects/fx_tremolo.h"
 #include "../effects/fx_violin.h"
+#include "../effects/fx_wah.h"
+#include "../effects/fx_whammy.h"
 #include "../pedalboard/pedalboard.h"
 #include "../tuner/pitch.h"
 #include "cybsp.h"
@@ -60,6 +62,8 @@ typedef union {
     fx_distortion_t distortion;
     fx_fuzz_t fuzz;
     fx_eq_t eq;
+    fx_wah_t wah;
+    fx_whammy_t whammy;
     fx_chorus_t chorus;
     fx_flanger_t flanger;
     fx_phaser_t phaser;
@@ -77,6 +81,7 @@ static uint32_t effect_memory_used;
 
 static volatile int stage_count;
 static volatile bool synth_active;
+static volatile bool expr_fx_active;
 static stage_t stages[PB_MAX_PEDALS];
 static effect_state_t effect_states[PB_MAX_PEDALS];
 static int8_t state_types[PB_MAX_PEDALS];       // what each state was set up for (main loop only)
@@ -121,6 +126,18 @@ static void process_stage(int index, float *sample)
     case FX_DIST:   fx_distortion_process(&state->distortion, sample, sample, 1); break;
     case FX_FUZZ:   fx_fuzz_process(&state->fuzz, sample, sample, 1);             break;
     case FX_EQ:     fx_eq_process(&state->eq, sample, sample, 1);                 break;
+    case FX_WAH:
+        fx_wah_set_position(&state->wah, expression_pedal_is_connected()
+                                         ? expression_pedal_position()
+                                         : state->wah.manual_position);
+        fx_wah_process(&state->wah, sample, sample, 1);
+        break;
+    case FX_WHAMMY:
+        fx_whammy_set_position(&state->whammy, expression_pedal_is_connected()
+                                               ? expression_pedal_position()
+                                               : state->whammy.manual_position);
+        fx_whammy_process(&state->whammy, sample, sample, 1);
+        break;
     case FX_CHORUS: fx_chorus_process(&state->chorus, sample, sample, 1);         break;
     case FX_FLANGE: fx_flanger_process(&state->flanger, sample, sample, 1);       break;
     case FX_PHASER: fx_phaser_process(&state->phaser, sample, sample, 1);         break;
@@ -134,22 +151,26 @@ static void process_stage(int index, float *sample)
     }
 }
 
-// Foot off: the volume is unchanged. Fully pressed: silent. The curve in
-// between is in api/expression_pedal. Read straight from the pedal, not stored
-// in the pedalboard: moving it isn't an edit to the preset.
+// Expression pedal: by default controls volume post-effects / pre-looper (foot
+// off or unplugged = unity, fully pressed = silent). Whenever an active WAH or
+// WHAMMY pedal is on the board, the expression pedal drives it instead and
+// volume stays at unity.
 
 __attribute__((optimize("O2")))
 static int32_t process_chain(int32_t sample)
 {
     float value = (float)sample / SAMPLE_FULL_SCALE;
-    // Feed the pitch detector from the dry input while the Tuner screen is open
-    // or while a pitch-tracked synth pedal (Chiptune / Arpeggiator) is active,
-    // with +12 dB (4x) boost so quiet/decaying notes keep full 16-bit resolution.
-    if (pb.screen == SCREEN_TUNER || synth_active) {
+    // Tuner captures pre-gate dry input so very quiet strings still tune cleanly.
+    if (pb.screen == SCREEN_TUNER) {
         pitch_capture_sample((int32_t)(value * (32768.0f * 4.0f)));
     }
     if (input_filter_active) {
         fx_gate_process(&input_gate, &value, &value, 1);
+    }
+    // Pitch-tracked synths (Chiptune / Arpeggiator) capture post-gate so Knob 5's
+    // noise filter completely silences idle 60/120 Hz hum from triggering notes.
+    if (synth_active && pb.screen != SCREEN_TUNER) {
+        pitch_capture_sample((int32_t)(value * (32768.0f * 4.0f)));
     }
     value *= fx_smoothed_next(&input_gain);
     const int count = stage_count;
@@ -163,7 +184,7 @@ static int32_t process_chain(int32_t sample)
         }
     }
     value *= fx_smoothed_next(&output_gain);
-    expression_gain.target = expression_pedal_volume();
+    expression_gain.target = expr_fx_active ? 1.0f : expression_pedal_volume();
     value *= fx_smoothed_next(&expression_gain);
     return (int32_t)(value * SAMPLE_FULL_SCALE);
 }
@@ -183,6 +204,7 @@ static float knob_for(float value, float minimum, float maximum)
 static uint32_t fixed_memory_bytes(int type)
 {
     switch (type) {
+    case FX_WHAMMY: return WHAMMY_BUFFER_SAMPLES * sizeof(int16_t);
     case FX_CHORUS: return CHORUS_BUFFER_SAMPLES * sizeof(float);
     case FX_FLANGE: return FLANGER_BUFFER_SAMPLES * sizeof(float);
     case FX_REVERB:   return fx_reverb_memory_samples((float)AUDIO_SAMPLE_RATE_HZ) * sizeof(int16_t);
@@ -215,6 +237,8 @@ static void set_up_state(int index, int type, void *memory, uint32_t memory_byte
     case FX_DIST:   fx_distortion_init(&state->distortion, sample_rate); break;
     case FX_FUZZ:   fx_fuzz_init(&state->fuzz, sample_rate);             break;
     case FX_EQ:     fx_eq_init(&state->eq, sample_rate);                 break;
+    case FX_WAH:    fx_wah_init(&state->wah, sample_rate);               break;
+    case FX_WHAMMY: fx_whammy_init(&state->whammy, sample_rate, memory, memory_bytes / sizeof(int16_t)); break;
     case FX_CHORUS: fx_chorus_init(&state->chorus, sample_rate, memory, CHORUS_BUFFER_SAMPLES);   break;
     case FX_FLANGE: fx_flanger_init(&state->flanger, sample_rate, memory, FLANGER_BUFFER_SAMPLES); break;
     case FX_PHASER: fx_phaser_init(&state->phaser, sample_rate);         break;
@@ -318,6 +342,18 @@ static void send_settings_to_effect(int index, const slot_t *slot)
         fx_eq_set_band(&state->eq, EQ_MID, v[1]);
         fx_eq_set_band(&state->eq, EQ_TREBLE, v[2]);
         fx_eq_set_level(&state->eq, v[3]);
+        break;
+    case FX_WAH:
+        fx_wah_set_manual_position(&state->wah, v[0]);
+        fx_wah_set_q(&state->wah, v[1]);
+        fx_wah_set_range(&state->wah, (fx_wah_range_t)option_index(v[2]));
+        fx_wah_set_mix(&state->wah, v[3]);
+        break;
+    case FX_WHAMMY:
+        fx_whammy_set_mode(&state->whammy, (fx_whammy_mode_t)option_index(v[0]));
+        fx_whammy_set_manual_position(&state->whammy, v[1]);
+        fx_whammy_set_mix(&state->whammy, v[2]);
+        fx_whammy_set_tone(&state->whammy, v[3]);
         break;
     case FX_CHORUS:
         fx_chorus_set_rate(&state->chorus, v[0]);
@@ -441,6 +477,7 @@ void pedal_apply_board(void)
     }
 
     bool any_synth = false;
+    bool any_expr_fx = false;
     __disable_irq();
     for (int index = 0; index < pb.board_count; index++) {
         stages[index].type = pb.board[index].type;
@@ -448,9 +485,13 @@ void pedal_apply_board(void)
         if (stages[index].on && (stages[index].type == FX_CHIPTUNE || stages[index].type == FX_ARP)) {
             any_synth = true;
         }
+        if (stages[index].on && (stages[index].type == FX_WAH || stages[index].type == FX_WHAMMY)) {
+            any_expr_fx = true;
+        }
     }
     stage_count = pb.board_count;
     synth_active = any_synth;
+    expr_fx_active = any_expr_fx;
     __enable_irq();
 
     input_gain.target = db_to_gain(pb.settings[SETTING_INPUT_TRIM]);

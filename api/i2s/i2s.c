@@ -161,7 +161,7 @@ bool i2s_read_frame(int32_t *left, int32_t *right)
     return false;
 }
 
-static void write_slot(int32_t sample, XMC_I2S_CH_CHANNEL_t channel)
+static inline __attribute__((always_inline)) void write_slot(int32_t sample, XMC_I2S_CH_CHANNEL_t channel)
 {
     uint32_t slot = (uint32_t)sample << 8;
     XMC_I2S_CH_Transmit(I2S_CHANNEL, (uint16_t)(slot >> 16), channel);

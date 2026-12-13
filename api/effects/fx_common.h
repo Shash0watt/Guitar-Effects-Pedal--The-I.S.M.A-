@@ -116,7 +116,7 @@ static inline float fx_knob_to_hz(float knob, float minimum_hz, float maximum_hz
 }
 
 /* An LFO's phase, 0..1, one cycle per wrap. step = rate_hz / sample_rate. */
-static inline float fx_phase_advance(float *phase, float step)
+static inline __attribute__((always_inline)) float fx_phase_advance(float *phase, float step)
 {
     float value = *phase + step;
     if (value >= 1.0f) value -= 1.0f;
@@ -126,7 +126,7 @@ static inline float fx_phase_advance(float *phase, float step)
 
 /* sin(2 pi phase) without sinf, to within 0.1%: a parabola, then a
  * correction. Fast enough for every sample. */
-static inline float fx_fast_sine(float phase)
+static inline __attribute__((always_inline)) float fx_fast_sine(float phase)
 {
     float x = 2.0f * phase - 1.0f;                 /* -1..1 */
     float y = 4.0f * x * (1.0f - fabsf(x));        /* ~sin(pi x) */
@@ -135,7 +135,7 @@ static inline float fx_fast_sine(float phase)
 }
 
 /* -1 at phase 0, +1 at phase 0.5, straight lines between. */
-static inline float fx_triangle(float phase)
+static inline __attribute__((always_inline)) float fx_triangle(float phase)
 {
     return 1.0f - 4.0f * fabsf(phase - 0.5f);
 }

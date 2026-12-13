@@ -2,21 +2,22 @@
 
 #include <string.h>
 
-/* Bow swell & clean sustainer tuning (sized for passive guitar on PCM1808) */
+/* Bow swell & clean sustainer tuning (hum-immune sidechain detector) */
+#define VIOLIN_SIDECHAIN_HPF_HZ     260.0f      /* 2-pole HPF: -25 dB @ 60 Hz, -14 dB @ 120 Hz */
 #define VIOLIN_FAST_ATTACK_MS       1.5f
 #define VIOLIN_FAST_RELEASE_MS      80.0f
 #define VIOLIN_SLOW_ATTACK_MS       45.0f
 #define VIOLIN_SLOW_RELEASE_MS      220.0f
 #define VIOLIN_SWELL_TIME_MS        90.0f       /* completely erases guitar pick snap */
 #define VIOLIN_RETRIGGER_LOCK_MS    130.0f
-#define VIOLIN_GATE_ON_THRESH       0.00025f    /* ~-72 dBFS */
-#define VIOLIN_GATE_OFF_THRESH      0.00012f    /* ~-78 dBFS */
+#define VIOLIN_GATE_ON_THRESH       0.0012f     /* ~-58 dBFS (post-180 Hz sidechain HPF) */
+#define VIOLIN_GATE_OFF_THRESH      0.00055f    /* ~-65 dBFS */
 #define VIOLIN_GATE_OPEN_MS         8.0f
-#define VIOLIN_GATE_CLOSE_MS        150.0f      /* smooth decay into hall reverb */
+#define VIOLIN_GATE_CLOSE_MS        120.0f      /* smooth decay into hall reverb */
 #define VIOLIN_GAIN_EVERY_SAMPLES   8U
 #define VIOLIN_GAIN_GLIDE_HZ        120.0f
-#define VIOLIN_TARGET_LEVEL         0.14f
-#define VIOLIN_MAX_SUSTAIN_GAIN     28.0f       /* +29 dB clean lift for quiet passive pickups */
+#define VIOLIN_TARGET_LEVEL         0.16f
+#define VIOLIN_MAX_SUSTAIN_GAIN     12.0f       /* +21.5 dB clean lift without boosting floor hum */
 #define VIOLIN_MIN_SUSTAIN_GAIN     0.55f
 
 /* Concert hall reverb tuning */
@@ -44,7 +45,8 @@ void fx_violin_init(fx_violin_t *state, float sample_rate, void *memory, uint32_
     memset(state, 0, sizeof(*state));
     state->sample_rate = sample_rate;
 
-    /* Envelopes & bow auto-swell */
+    /* 2-pole sidechain hum rejection + envelopes & bow auto-swell */
+    fx_biquad_high_pass(&state->det_hpf_coeff, sample_rate, VIOLIN_SIDECHAIN_HPF_HZ, 0.7071f);
     state->fast_attack               = ms_coeff(VIOLIN_FAST_ATTACK_MS, sample_rate);
     state->fast_release              = ms_coeff(VIOLIN_FAST_RELEASE_MS, sample_rate);
     state->slow_attack               = ms_coeff(VIOLIN_SLOW_ATTACK_MS, sample_rate);
@@ -118,7 +120,9 @@ void fx_violin_process(fx_violin_t *state, const float *input, float *output, ui
 {
     for (uint32_t index = 0; index < num_samples; index++) {
         float x = input[index];
-        float mag = fabsf(x);
+        /* 2-pole 260 Hz sidechain HPF: detector ignores 60/120 Hz mains hum */
+        float det = fx_biquad_process(&state->det_hpf_coeff, &state->det_hpf_state, x);
+        float mag = fabsf(det);
 
         /* 1. Envelope followers + pick-onset bow auto-swell */
         float frate = (mag > state->env_fast) ? state->fast_attack : state->fast_release;
@@ -142,7 +146,7 @@ void fx_violin_process(fx_violin_t *state, const float *input, float *output, ui
         bool fresh_note = state->note_active && !was_active;
         bool fresh_pick = state->note_active && (state->retrigger_lockout == 0U)
                           && (state->env_fast > 2.4f * state->env_slow)
-                          && (state->env_fast > 0.0010f);
+                          && (state->env_fast > 0.0025f);
         if (fresh_note || fresh_pick) {
             state->swell_pos = 0.0f;
             state->retrigger_lockout = state->retrigger_lockout_samples;
@@ -163,7 +167,7 @@ void fx_violin_process(fx_violin_t *state, const float *input, float *output, ui
         if (state->gain_countdown == 0U) {
             state->gain_countdown = VIOLIN_GAIN_EVERY_SAMPLES;
             float env_ref = (state->env_slow > state->env_fast) ? state->env_slow : state->env_fast;
-            float lift = VIOLIN_TARGET_LEVEL / (env_ref + 0.0025f);
+            float lift = VIOLIN_TARGET_LEVEL / (env_ref + 0.006f);
             lift = fx_clamp(lift, VIOLIN_MIN_SUSTAIN_GAIN, VIOLIN_MAX_SUSTAIN_GAIN);
             /* Quadratic bow fade-in erases the sharp pick attack completely */
             float bow_gain = state->swell_pos * state->swell_pos;

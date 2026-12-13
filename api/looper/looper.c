@@ -114,7 +114,7 @@ volatile uint32_t dbg_looper_overruns;       // chunks lost to a full record rin
 
 // --- small helpers ------------------------------------------------------------
 
-static inline void put_sample(uint8_t *data, uint32_t index, int32_t sample)
+static inline __attribute__((always_inline)) void put_sample(uint8_t *data, uint32_t index, int32_t sample)
 {
     uint8_t *bytes = &data[index * LOOP_SAMPLE_BYTES];
     bytes[0] = (uint8_t)sample;
@@ -122,31 +122,31 @@ static inline void put_sample(uint8_t *data, uint32_t index, int32_t sample)
     bytes[2] = (uint8_t)(sample >> 16);
 }
 
-static inline int32_t get_sample(const uint8_t *data, uint32_t index)
+static inline __attribute__((always_inline)) int32_t get_sample(const uint8_t *data, uint32_t index)
 {
     const uint8_t *bytes = &data[index * LOOP_SAMPLE_BYTES];
     uint32_t top = ((uint32_t)bytes[0] << 8) | ((uint32_t)bytes[1] << 16) | ((uint32_t)bytes[2] << 24);
     return (int32_t)top >> 8;                // arithmetic shift sign-extends
 }
 
-static inline int32_t clip_24_bit(int32_t sample)
+static inline __attribute__((always_inline)) int32_t clip_24_bit(int32_t sample)
 {
     if (sample > MAX_24_BIT) { return MAX_24_BIT; }
     if (sample < MIN_24_BIT) { return MIN_24_BIT; }
     return sample;
 }
 
-static inline int32_t fade(int32_t sample, int32_t gain)
+static inline __attribute__((always_inline)) int32_t fade(int32_t sample, int32_t gain)
 {
     return (sample * gain) >> FADE_SHIFT;
 }
 
-static inline uint32_t record_slots_used(void)               { return record_head - record_tail; }
-static inline uint32_t play_slots_used(const track_t *t)     { return t->play_head - t->play_tail; }
-static inline uint32_t record_write_slot(void)               { return record_head % RECORD_SLOTS; }
-static inline uint32_t record_read_slot(void)                { return record_tail % RECORD_SLOTS; }
-static inline uint32_t play_write_slot(const track_t *t)     { return t->play_head % PLAY_SLOTS; }
-static inline uint32_t play_read_slot(const track_t *t)      { return t->play_tail % PLAY_SLOTS; }
+static inline __attribute__((always_inline)) uint32_t record_slots_used(void)               { return record_head - record_tail; }
+static inline __attribute__((always_inline)) uint32_t play_slots_used(const track_t *t)     { return t->play_head - t->play_tail; }
+static inline __attribute__((always_inline)) uint32_t record_write_slot(void)               { return record_head % RECORD_SLOTS; }
+static inline __attribute__((always_inline)) uint32_t record_read_slot(void)                { return record_tail % RECORD_SLOTS; }
+static inline __attribute__((always_inline)) uint32_t play_write_slot(const track_t *t)     { return t->play_head % PLAY_SLOTS; }
+static inline __attribute__((always_inline)) uint32_t play_read_slot(const track_t *t)      { return t->play_tail % PLAY_SLOTS; }
 
 static uint32_t lock(void)
 {
