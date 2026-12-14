@@ -3,10 +3,8 @@
 A digital multi-effects guitar pedal and looper built on the **Infineon XMC4700 Relax Kit** for the **EECS 373 Embedded Systems** class.
 
 ## Demo
+https://github.com/user-attachments/assets/ea581bfe-e7f7-4f73-8deb-66eccf72d6ac
 
-<video src="media/demo.mp4" controls width="100%">
-  <a href="media/demo.mp4">Watch Demo (media/demo.mp4)</a>
-</video>
 
 ## Features
 
@@ -28,7 +26,4 @@ Hardware and peripheral integration was done manually.
 - [Looper](docs/looper.md): microSD looper architecture and controls
 
 ## Internals
-
-<video src="media/Internals.mp4" controls width="100%">
-  <a href="media/Internals.mp4">Watch Internals (media/Internals.mp4)</a>
-</video>
+https://github.com/user-attachments/assets/b6b437f5-a433-4f0a-9656-693ce5862d99
