@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/ea581bfe-e7f7-4f73-8deb-66eccf72d6ac
 
 ## Development Note
 
-Hardware and peripheral integration was done manually.
+Hardware and peripheral integration was done manually. LLMs were used to bring up the DSP chain faster and implement the UI, since it was not the main focus of the project.
 
 ## Docs
 
