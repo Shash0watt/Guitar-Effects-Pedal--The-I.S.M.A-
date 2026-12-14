@@ -11,6 +11,7 @@ volatile bool pb_audio_dirty = true;
 bool pb_save_wanted;
 
 #define TOAST_MS            1500u
+#define CONFETTI_MS         3400u
 #define RESET_ARM_MS        3000u
 #define ERASE_ARM_MS        3000u
 #define LOOPER_VOLUME_STEP  5
@@ -110,26 +111,26 @@ static void load_factory_presets(void)
     add_slot(preset, FX_DELAY, false);
     add_slot(preset, FX_REVERB, true);
 
-    preset = &pb.presets[6]; name_preset(preset, "SURF");
-    slot = add_slot(preset, FX_TREM, true); set_value(slot, "RATE", 4);
-    slot = add_slot(preset, FX_REVERB, true); set_value(slot, "TYPE", option_index(FX_REVERB, "TYPE", "SPRING")); set_value(slot, "DECAY", 3); set_value(slot, "MIX", 40);
+    // Fixed instrument presets. Saving over them is not allowed.
+    preset = &pb.presets[PB_CHIPTUNE_PRESET]; name_preset(preset, "CHIPTUNE");
+    add_slot(preset, FX_CHIPTUNE, true);
 
-    preset = &pb.presets[7]; name_preset(preset, "FUNK");
-    slot = add_slot(preset, FX_COMP, true); set_value(slot, "ATTACK", 4);
-    add_slot(preset, FX_FLANGE, false);
-    add_slot(preset, FX_BOOST, false);
-    slot = add_slot(preset, FX_DELAY, false); set_value(slot, "TIME", 120);
+    preset = &pb.presets[PB_VIOLIN_PRESET]; name_preset(preset, "VIOLIN");
+    add_slot(preset, FX_VIOLIN, true);
+
+    preset = &pb.presets[8]; name_preset(preset, "ARPEGGIO");
+    add_slot(preset, FX_ARP, true);
 }
 
 static void load_factory_settings(void)
 {
-    pb.settings[SETTING_BRIGHTNESS] = 80;
     pb.settings[SETTING_FOOTSWITCH] = FOOTSWITCH_STOMP;
     pb.settings[SETTING_BYPASS] = 0;
     pb.settings[SETTING_INPUT_TRIM] = 0;
     pb.settings[SETTING_OUTPUT_LEVEL] = 0;
     pb.settings[SETTING_TUNER_MUTE] = TUNER_MUTE_ON;
     pb.settings[SETTING_SCREEN_SAVER] = 0;
+    pb.settings[SETTING_LIGHT_MODE] = LIGHT_MODE_OFF;
 }
 
 
@@ -169,12 +170,16 @@ void pb_init(void)
     load_factory_settings();
     pb.screen = SCREEN_HOME;
     pb.tuner_return = SCREEN_HOME;
+    pb.eq_return = SCREEN_HOME;
     pb.cursor.presets = PB_PASSTHROUGH_PRESET;
     pb.tuner.reference = 440;
     snprintf(pb.tuner.note, sizeof(pb.tuner.note), "A");
     pb.tuner.octave = 2;
     pb.tuner.string = 1;
     pb.looper.volume_percent = 100;
+    pb.global_eq.on = true;
+    for (int i = 0; i < GLOBAL_EQ_BANDS; i++) { pb.global_eq.bands[i] = 0.0f; }
+    pb.noise_filter = 1;        // hum filter + gentle -75 dB gate by default
     pb.preset_index = PB_PASSTHROUGH_PRESET;
     memcpy(pb.board, pb.presets[PB_PASSTHROUGH_PRESET].slots, sizeof(pb.board));
     pb.board_count = pb.presets[PB_PASSTHROUGH_PRESET].count;
@@ -195,6 +200,20 @@ void pb_toast(const char *text, uint32_t duration_ms)
 {
     snprintf(pb.toast.text, sizeof(pb.toast.text), "%s", text);
     pb.toast.until = now() + duration_ms;
+}
+
+void pb_trigger_confetti(void)
+{
+    pb.confetti.start_ms = now();
+    pb.confetti.until = now() + CONFETTI_MS;
+    pb.confetti.seed = pb.confetti.seed * 1664525u + 1013904223u + now();
+}
+
+bool pb_confetti_active(void)
+{
+    if (pb.confetti.until == pb.confetti.start_ms) { return false; }
+    return (int32_t)(pb.confetti.until - now()) > 0 &&
+           (int32_t)(now() - pb.confetti.start_ms) >= 0;
 }
 
 
@@ -219,11 +238,20 @@ void pb_load_preset(int index)
 
 void pb_next_preset(void) { pb_load_preset((pb.preset_index + 1) % PB_PRESET_COUNT); }
 
+bool pb_preset_is_locked(int index)
+{
+    return index == PB_PASSTHROUGH_PRESET
+        || index == PB_CHIPTUNE_PRESET
+        || index == PB_VIOLIN_PRESET;
+}
+
 void pb_save_preset(int index)
 {
     index = clamp_int(index, 0, PB_PRESET_COUNT - 1);
-    if (index == PB_PASSTHROUGH_PRESET) {
-        pb_toast("PASSTHROUGH CAN'T BE CHANGED", TOAST_MS);
+    if (pb_preset_is_locked(index)) {
+        char text[40];
+        snprintf(text, sizeof(text), "%s CAN'T BE CHANGED", pb.presets[index].name);
+        pb_toast(text, TOAST_MS);
         return;
     }
     char name[PB_NAME_LENGTH];
@@ -254,6 +282,9 @@ void pb_get_saved(pb_saved_t *saved)
     saved->tuner_reference = pb.tuner.reference;
     saved->looper_volume_percent = pb.looper.volume_percent;
     saved->preset_index = pb.preset_index;
+    saved->global_eq_on = pb.global_eq.on;
+    memcpy(saved->global_eq_bands, pb.global_eq.bands, sizeof(saved->global_eq_bands));
+    saved->noise_filter = pb.noise_filter;
 }
 
 // load_last_preset: go back to the preset that was in use (at power-on).
@@ -261,11 +292,15 @@ void pb_get_saved(pb_saved_t *saved)
 void pb_restore(const pb_saved_t *saved, bool load_last_preset)
 {
     for (int index = 0; index < PB_PRESET_COUNT; index++) {
-        if (index != PB_PASSTHROUGH_PRESET) { pb.presets[index] = saved->presets[index]; }
+        if (!pb_preset_is_locked(index)) { pb.presets[index] = saved->presets[index]; }
     }
     memcpy(pb.settings, saved->settings, sizeof(pb.settings));
     pb.tuner.reference = saved->tuner_reference;
     pb.looper.volume_percent = saved->looper_volume_percent;
+    pb.global_eq.on = saved->global_eq_on;
+    memcpy(pb.global_eq.bands, saved->global_eq_bands, sizeof(pb.global_eq.bands));
+    pb.noise_filter = clamp_int(saved->noise_filter, 0, NOISE_FILTER_MAX);
+    pb_audio_dirty = true;
     if (load_last_preset) {
         pb_load_preset(saved->preset_index);
         pb.cursor.presets = pb.preset_index;
@@ -388,14 +423,79 @@ void pb_set_tuner_reading(bool signal, float hz)
     pb.tuner.octave = midi / 12 - 1;
     pb.tuner.cents = roundf((semitones - (float)nearest) * 1000.0f) / 10.0f;
     pb.tuner.hz = roundf(hz * 100.0f) / 100.0f;
-    // Nearest open string, by pitch distance.
+    // Nearest open string, by pitch distance (scaled to the active A4 reference).
+    const float ref_scale = (float)pb.tuner.reference / 440.0f;
     int best = 0;
     float best_distance = 1e9f;
     for (int index = 0; index < GUITAR_STRING_COUNT; index++) {
-        const float distance = fabsf(log2f(hz / GUITAR_STRINGS[index].hz));
+        const float distance = fabsf(log2f(hz / (GUITAR_STRINGS[index].hz * ref_scale)));
         if (distance < best_distance) { best_distance = distance; best = index; }
     }
     pb.tuner.string = best;
+}
+
+
+// ============================================================================
+// Global 4-band EQ and noise filter (Knob 5)
+// ============================================================================
+
+void pb_open_eq(void)
+{
+    if (pb.screen == SCREEN_EQ) { return; }
+    pb.eq_return = (pb.screen == SCREEN_TUNER) ? pb.tuner_return : pb.screen;
+    pb.screen = SCREEN_EQ;
+    pb_audio_dirty = true;
+}
+
+void pb_leave_eq(void)
+{
+    if (pb.screen != SCREEN_EQ) { return; }
+    pb.screen = pb.eq_return;
+    pb_audio_dirty = true;
+}
+
+void pb_toggle_global_eq(void)
+{
+    pb.global_eq.on = !pb.global_eq.on;
+    pb_audio_dirty = true;
+    pb_toast(pb.global_eq.on ? "GLOBAL EQ ON" : "GLOBAL EQ BYPASSED", TOAST_MS);
+}
+
+void pb_change_global_eq_band(int band, int dir)
+{
+    if (band < 0 || band >= GLOBAL_EQ_BANDS) { return; }
+    const float next = roundf((pb.global_eq.bands[band] + (float)dir * GLOBAL_EQ_STEP_DB) / GLOBAL_EQ_STEP_DB)
+                     * GLOBAL_EQ_STEP_DB;
+    pb.global_eq.bands[band] = clamp_float(roundf(next * 10.0f) / 10.0f, GLOBAL_EQ_MIN_DB, GLOBAL_EQ_MAX_DB);
+    if (!pb.global_eq.on) { pb.global_eq.on = true; }   // turning a band engages EQ
+    pb_audio_dirty = true;
+}
+
+void pb_reset_global_eq(void)
+{
+    for (int i = 0; i < GLOBAL_EQ_BANDS; i++) { pb.global_eq.bands[i] = 0.0f; }
+    pb_audio_dirty = true;
+    pb_toast("GLOBAL EQ FLAT", TOAST_MS);
+}
+
+float pb_noise_filter_threshold_db(int level)
+{
+    level = clamp_int(level, 1, NOISE_FILTER_MAX);
+    return -80.0f + 5.0f * (float)level;    // 1 -> -75 dB .. 10 -> -30 dB
+}
+
+void pb_change_noise_filter(int dir)
+{
+    pb.noise_filter = clamp_int(pb.noise_filter + dir, 0, NOISE_FILTER_MAX);
+    pb_audio_dirty = true;
+    char text[40];
+    if (pb.noise_filter == 0) {
+        snprintf(text, sizeof(text), "NOISE FILTER: OFF");
+    } else {
+        snprintf(text, sizeof(text), "NOISE FILTER: %d (%d dB)",
+                 pb.noise_filter, (int)pb_noise_filter_threshold_db(pb.noise_filter));
+    }
+    pb_toast(text, TOAST_MS);
 }
 
 
@@ -416,6 +516,21 @@ void pb_change_setting(int setting, int dir)
     pb_audio_dirty = true;
 }
 
+bool pb_output_is_muted(void)
+{
+    return pb.settings[SETTING_OUTPUT_LEVEL] <= OUTPUT_LEVEL_MUTE_DB + 0.01f;
+}
+
+void pb_change_volume(int dir)
+{
+    pb_change_setting(SETTING_OUTPUT_LEVEL, dir);
+    char value[20];
+    char text[40];
+    pb_setting_text(SETTING_OUTPUT_LEVEL, value, sizeof(value));
+    snprintf(text, sizeof(text), "VOLUME: %s", value);
+    pb_toast(text, TOAST_MS);
+}
+
 void pb_change_test_signal(int dir)
 {
     pb.system.test_signal = clamp_int(pb.system.test_signal + dir, 0, TEST_SIGNAL_COUNT - 1);
@@ -427,6 +542,9 @@ void pb_factory_reset(void)
     if (now() < pb.system.reset_armed_until) {
         load_factory_presets();
         load_factory_settings();
+        pb.global_eq.on = true;
+        for (int i = 0; i < GLOBAL_EQ_BANDS; i++) { pb.global_eq.bands[i] = 0.0f; }
+        pb.noise_filter = 1;
         pb.system.reset_armed_until = 0;
         pb_load_preset(PB_PASSTHROUGH_PRESET);
         pb_save_wanted = true;
@@ -443,16 +561,27 @@ void pb_factory_reset(void)
 void pb_looper_do(looper_action_t action)
 {
     pb.looper.erase_armed_until = 0;
+    pb.looper.erase_all_armed_until = 0;
     pb.looper.wanted = action;
 }
 
 bool pb_looper_erase_is_armed(void) { return now() < pb.looper.erase_armed_until; }
+bool pb_looper_erase_all_is_armed(void) { return now() < pb.looper.erase_all_armed_until; }
 
 void pb_looper_erase(void)
 {
     if (pb.looper.loop_seconds <= 0.0f) { return; }
+    pb.looper.erase_all_armed_until = 0;
     if (pb_looper_erase_is_armed()) { pb_looper_do(LOOPER_ACTION_ERASE); }
     else                            { pb.looper.erase_armed_until = now() + ERASE_ARM_MS; }
+}
+
+void pb_looper_erase_all(void)
+{
+    if (pb.looper.occupied_mask == 0U && pb.looper.loop_seconds <= 0.0f) { return; }
+    pb.looper.erase_armed_until = 0;
+    if (pb_looper_erase_all_is_armed()) { pb_looper_do(LOOPER_ACTION_ERASE_ALL); }
+    else                                { pb.looper.erase_all_armed_until = now() + ERASE_ARM_MS; }
 }
 
 void pb_change_looper_volume(int dir)
@@ -460,11 +589,21 @@ void pb_change_looper_volume(int dir)
     pb.looper.volume_percent = clamp_int(pb.looper.volume_percent + dir * LOOPER_VOLUME_STEP, 0, 100);
 }
 
-void pb_set_looper(looper_state_t state, float position_seconds, float loop_seconds)
+void pb_set_looper(looper_state_t state, float position_seconds, float loop_seconds,
+                   int slot, uint8_t occupied_mask,
+                   const looper_state_t slot_states[LOOPER_SLOT_COUNT])
 {
+    if (pb.looper.slot != slot) { pb.looper.erase_armed_until = 0; }
     pb.looper.state = state;
     pb.looper.position_seconds = position_seconds;
     pb.looper.loop_seconds = loop_seconds;
+    pb.looper.slot = slot;
+    pb.looper.occupied_mask = occupied_mask;
+    if (slot_states != NULL) {
+        for (int i = 0; i < (int)LOOPER_SLOT_COUNT; i++) {
+            pb.looper.slot_states[i] = slot_states[i];
+        }
+    }
 }
 
 void pb_set_levels(float input_level, float output_level, bool clipped)
@@ -485,6 +624,19 @@ bool pb_handle_global_input(const pb_event_t *event)
     if (event->type == PB_EVENT_PRESS) { pb.last_press = (pb_moment_t){ true, event->knob, 0, now() }; }
 
     switch (event->type) {
+    case PB_EVENT_TURN:
+        if (event->knob == 4) {
+            if (pb.screen == SCREEN_HOME || pb.screen == SCREEN_MENU ||
+                pb.screen == SCREEN_PRESETS || pb.screen == SCREEN_SYSTEM) {
+                pb_change_volume(event->dir);
+                return true;
+            }
+            return false;
+        }
+        return false;
+    case PB_EVENT_PRESS:
+        if (event->knob == 4) { pb_trigger_confetti(); return true; }
+        return false;
     case PB_EVENT_FOOTSWITCH:
         if (pb.screen == SCREEN_TUNER) { pb_leave_tuner(); return true; }
         if (event->knob == 0 && (int)pb.settings[SETTING_FOOTSWITCH] == FOOTSWITCH_PRESET) { pb_next_preset(); }
@@ -555,8 +707,9 @@ float pb_value_fraction(const slot_t *slot, int param_index)
 
 int pb_pages(const slot_t *slot)
 {
-    if (!slot || slot->type < 0) { return 1; }
-    return (FX_LIBRARY[slot->type].param_count + 3) / 4;
+    if (!slot || slot->type < 0 || slot->type >= FX_TYPE_COUNT) { return 1; }
+    int pages = (FX_LIBRARY[slot->type].param_count + 3) / 4;
+    return pages > 0 ? pages : 1;
 }
 
 void pb_setting_text(int setting, char *out, size_t size)
@@ -564,6 +717,10 @@ void pb_setting_text(int setting, char *out, size_t size)
     const setting_info_t *info = &SETTINGS[setting];
     if (info->options) {
         snprintf(out, size, "%s", info->options[clamp_int((int)pb.settings[setting], 0, info->option_count - 1)]);
+        return;
+    }
+    if (setting == SETTING_OUTPUT_LEVEL && pb_output_is_muted()) {
+        snprintf(out, size, "MUTE");
         return;
     }
     char number[16];

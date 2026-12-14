@@ -25,7 +25,7 @@
 #define ROWS        2
 #define TILE_HEIGHT 112
 #define FRAME       2           // thickness of the selection frame
-#define ICON_CENTER 57          // from the top of the tile
+#define ICON_CENTER 61          // from the top of the tile
 #define STATUS_FROM_BOTTOM 15    // the status line's middle
 #define FRAME_INSET 3           // the frame's clipped corners
 
@@ -117,11 +117,24 @@ static void draw_chip_icon(float center_x, float center_y, rgb_t ink)
     gfx_circle(center_x - 9, center_y - 9, 1.5f, COLOR_PANEL);
 }
 
+// Four vertical EQ sliders with handles at varied heights.
+static void draw_eq_icon(float center_x, float center_y, rgb_t ink)
+{
+    static const float offsets[4] = { -15, -5, 5, 15 };
+    static const float thumb_y[4] = { -6, 5, -9, 2 };
+    for (int i = 0; i < 4; i++) {
+        float x = center_x + offsets[i];
+        gfx_rect(x - 1, center_y - 16, 2, 32, COLOR_MUTED);
+        gfx_round_rect(x - 4, center_y + thumb_y[i] - 3, 8, 6, 2, ink);
+    }
+}
+
 static void draw_item_icon(screen_id_t screen, float center_x, float center_y, rgb_t ink)
 {
     switch (screen) {
     case SCREEN_PRESETS:  draw_presets_icon(center_x, center_y, ink); break;
     case SCREEN_BOARD:    draw_stompbox_icon(center_x, center_y); break;   // keeps its own colours
+    case SCREEN_EQ:       draw_eq_icon(center_x, center_y, ink); break;
     case SCREEN_TUNER:    draw_tuner_icon(center_x, center_y, ink); break;
     case SCREEN_LOOPER:   draw_looper_icon(center_x, center_y, ink); break;
     case SCREEN_SETTINGS: draw_gear_icon(center_x, center_y, ink); break;
@@ -185,6 +198,22 @@ static item_status_t item_status(screen_id_t screen)
         }
         snprintf(status.text, sizeof status.text, "%d PEDAL%s " GLYPH_MIDDOT " %d ON",
                  total, total == 1 ? "" : "S", pedals_switched_on());
+        break;
+    }
+    case SCREEN_EQ: {
+        bool any_moved = false;
+        for (int i = 0; i < GLOBAL_EQ_BANDS; i++) {
+            if (pb.global_eq.bands[i] != 0.0f) { any_moved = true; break; }
+        }
+        if (!pb.global_eq.on) {
+            snprintf(status.text, sizeof status.text, "BYPASSED");
+            status.color = COLOR_MUTED;
+        } else if (any_moved) {
+            snprintf(status.text, sizeof status.text, "ACTIVE");
+            status.color = COLOR_ENGAGED;
+        } else {
+            snprintf(status.text, sizeof status.text, "FLAT");
+        }
         break;
     }
     case SCREEN_TUNER:
@@ -252,9 +281,9 @@ static void draw_tile(int index, bool selected)
     gfx_round_rect(box.x + 1, box.y + 1, box.width - 2, box.height - 2, 3, COLOR_PANEL);
 
     // Label in the top row, so it shares a redraw band with the frame's top edge.
-    gfx_text(item->label, box.x + 10, box.y + 4,
-             TEXT_STYLE(font_mid, selected ? COLOR_AMBER : COLOR_CREAM, .baseline = BASELINE_TOP,
-                        .letter_spacing = 1.5f));
+    gfx_text(item->label, box.x + 10, box.y + 3,
+             TEXT_STYLE(font_title, selected ? COLOR_AMBER : COLOR_CREAM, .baseline = BASELINE_TOP,
+                        .letter_spacing = 0.6f));
 
     draw_item_icon(item->screen, center_x, box.y + ICON_CENTER, COLOR_LABEL);
     draw_status_line(item->screen, box, center_x);
@@ -272,6 +301,7 @@ void screen_menu_draw(void)
     static const soft_key_t *const soft_keys[4] = { &select_and_open, NULL, NULL, &go_home };
 
     kit_draw_header(crumbs, 1);
+    if (pb.cursor.menu >= MENU_ITEM_COUNT) pb.cursor.menu = MENU_ITEM_COUNT - 1;
     for (int index = 0; index < MENU_ITEM_COUNT; index++) draw_tile(index, index == pb.cursor.menu);
     kit_draw_soft_keys(soft_keys);
 }
@@ -285,8 +315,9 @@ void screen_menu_input(const pb_event_t *event)
         pb.cursor.menu = moved;
     } else if (event->knob == 0 && event->type == PB_EVENT_PRESS) {
         const menu_item_t *item = &MENU_ITEMS[pb.cursor.menu];
-        // The tuner remembers where it was opened from, so it has its own action.
-        if (item->screen == SCREEN_TUNER) pb_open_tuner();
+        // Tuner and Global EQ remember where they were opened from.
+        if (item->screen == SCREEN_TUNER)   pb_open_tuner();
+        else if (item->screen == SCREEN_EQ) pb_open_eq();
         else pb_go(item->screen);
     } else if (event->knob == 3 && event->type == PB_EVENT_PRESS) {
         pb_go_home();

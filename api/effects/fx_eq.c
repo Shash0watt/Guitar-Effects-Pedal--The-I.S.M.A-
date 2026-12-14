@@ -36,6 +36,7 @@ void fx_eq_set_level(fx_eq_t *state, float level_db)
     state->level_gain.target = fx_db_to_gain(level_db);
 }
 
+__attribute__((optimize("O2")))
 void fx_eq_process(fx_eq_t *state, const float *input, float *output, uint32_t num_samples)
 {
     const fx_biquad_coefficients_t *set = state->sets[state->live_set];

@@ -24,23 +24,29 @@
 #define SEGMENT_GAP         3
 #define SEGMENT_PITCH       (SEGMENT_WIDTH + SEGMENT_GAP)
 #define METER_LEFT          (240 - SEGMENT_WIDTH / 2 - SEGMENTS_PER_SIDE * SEGMENT_PITCH)
-#define IN_TUNE_CENTS       3.0f    // centre segment lights green within this
-#define CLOSE_CENTS         15.0f   // amber up to here, red beyond
+#define IN_TUNE_CENTS       1.5f    // centre segment lights green within this
+#define CLOSE_CENTS         10.0f   // amber up to here, red beyond
 #define NOTE_X              240     // centre of the big note letter
 #define NOTE_Y              96
 
 // Stands for "no segment lit" (no signal): never equal to a real segment.
 #define NO_SEGMENT          (SEGMENTS_PER_SIDE + 1)
 
+// Non-linear scale: finer (~2-3 cent) steps close to 0 cents for precise
+// fine-tuning, wider steps out toward +-50 cents.
+static const float SEGMENT_EDGES[SEGMENTS_PER_SIDE] = {
+    3.5f, 6.0f, 9.0f, 12.5f, 16.5f, 21.5f, 27.5f, 34.5f, 42.0f, 50.0f
+};
+
 // Which segment the reading falls on: 0 = centre, -10..-1 flat, 1..10 sharp.
 static int segment_for_cents(float cents)
 {
     float distance = fabsf(cents);
     if (distance <= IN_TUNE_CENTS) return 0;
-    float cents_per_segment = (50.0f - IN_TUNE_CENTS) / SEGMENTS_PER_SIDE;
-    int steps = (int)ceilf((distance - IN_TUNE_CENTS) / cents_per_segment);
-    if (steps < 1) steps = 1;
-    if (steps > SEGMENTS_PER_SIDE) steps = SEGMENTS_PER_SIDE;
+    int steps = SEGMENTS_PER_SIDE;
+    for (int i = 0; i < SEGMENTS_PER_SIDE; i++) {
+        if (distance <= SEGMENT_EDGES[i]) { steps = i + 1; break; }
+    }
     return cents > 0 ? steps : -steps;
 }
 
@@ -57,7 +63,7 @@ static rgb_t reading_color(float cents)
 
 static bool reference_recently_turned(void)
 {
-    return kit_recently_turned(0, 1500) || kit_recently_turned(3, 1500);
+    return kit_recently_turned(0, 1500) || kit_recently_turned(4, 1500);
 }
 
 static void draw_reference(void)
@@ -124,7 +130,7 @@ static void draw_cents_meter(void)
 {
     int lit_segment = pb.tuner.signal ? segment_for_cents(pb.tuner.cents) : NO_SEGMENT;
     rgb_t lit_color = pb.tuner.signal ? reading_color(pb.tuner.cents) : COLOR_SEGMENT_OFF;
-    rgb_t centre_off = kit_shade(COLOR_GREEN, 0.3f);
+    rgb_t centre_off = COLOR_TUNER_CENTER_OFF;
     for (int segment = -SEGMENTS_PER_SIDE; segment <= SEGMENTS_PER_SIDE; segment++) {
         float x = METER_LEFT + (segment + SEGMENTS_PER_SIDE) * SEGMENT_PITCH;
         bool is_centre = segment == 0;
@@ -195,13 +201,13 @@ void screen_tuner_draw(void)
     char reference[16];
     snprintf(reference, sizeof reference, "A = %d", pb.tuner.reference);
     const soft_key_t reference_key = { .turn = reference, .highlight = reference_recently_turned() };
-    const soft_key_t exit_key = { .turn = reference, .press = "EXIT", .highlight = kit_recently_turned(3, 1500) };
+    const soft_key_t exit_key = { .press = "EXIT" };
     const soft_key_t *const keys[4] = { &reference_key, NULL, NULL, &exit_key };
     kit_draw_soft_keys(keys);
 }
 
 void screen_tuner_input(const pb_event_t *event)
 {
-    if (event->type == PB_EVENT_TURN && (event->knob == 0 || event->knob == 3)) pb_change_reference(event->dir);
+    if (event->type == PB_EVENT_TURN && (event->knob == 0 || event->knob == 4)) pb_change_reference(event->dir);
     if (event->type == PB_EVENT_PRESS && event->knob == 3) pb_leave_tuner();
 }

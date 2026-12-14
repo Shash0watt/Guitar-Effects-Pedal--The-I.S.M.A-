@@ -21,6 +21,7 @@ void fx_boost_set_tone(fx_boost_t *state, float knob)
     state->tilt.target = fx_knob_to_gain(knob, -BOOST_TILT_DB, BOOST_TILT_DB);
 }
 
+__attribute__((optimize("O2")))
 void fx_boost_process(fx_boost_t *state, const float *input, float *output,
                       uint32_t num_samples)
 {

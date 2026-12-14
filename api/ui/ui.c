@@ -22,11 +22,14 @@
 
 #include <math.h>
 
-#define FRAME_INTERVAL_MS       50u
-#define TUNER_INTERVAL_MS       50u
+#define FRAME_INTERVAL_MS          50u
+#define CONFETTI_FRAME_INTERVAL_MS 33u  // smoother animation while the confetti easter egg plays
+#define TUNER_INTERVAL_MS       20u     // 50 Hz tuner updates for snappy response
 #define CPU_LOAD_INTERVAL_MS    500u
 #define DISPLAY_CHECK_MS        1000u   // how often to make sure the display is still awake
-#define TUNER_HOLD_MS           400u    // keep showing the last pitch through short gaps
+#define TUNER_HOLD_MS           250u    // keep showing the last pitch through short gaps
+#define TUNER_SNAP_CENTS        45.0f   // jump larger than this = new string / note
+#define TUNER_CONFIRM_CENTS     30.0f   // two readings within this confirm a lock or jump
 #define METER_RANGE_DB          48.0f   // the meters show the top 48 dB
 
 static uint32_t now_ms;
@@ -74,7 +77,7 @@ bool ui_looper_screen_is_open(void) { return pb.screen == SCREEN_LOOPER; }
 
 static void read_encoders(void)
 {
-    for (int knob = 0; knob < 4; knob++) {
+    for (int knob = 0; knob < NUM_ENCODERS; knob++) {
         int clicks = encoder_take_clicks(knob);
         for (; clicks > 0; clicks--) { send_event(PB_EVENT_TURN, knob, +1); }
         for (; clicks < 0; clicks++) { send_event(PB_EVENT_TURN, knob, -1); }
@@ -85,7 +88,9 @@ static void read_encoders(void)
 // The looper's footswitches, on its screen, are handled in main_helpers.c.
 static bool is_for_the_looper(int button)
 {
-    return ui_looper_screen_is_open() && (button == LOOPER_RECORD_BUTTON || button == LOOPER_PLAY_BUTTON);
+    return ui_looper_screen_is_open() &&
+           (button == LOOPER_PREV_BUTTON || button == LOOPER_RECORD_BUTTON ||
+            button == LOOPER_PLAY_BUTTON || button == LOOPER_NEXT_BUTTON);
 }
 
 static void read_footswitches(void)
@@ -107,17 +112,83 @@ static void read_buttons(void)
 // Readings from the audio side
 // ============================================================================
 
+static float median3(float a, float b, float c)
+{
+    if (a > b) { float t = a; a = b; b = t; }
+    if (b > c) { float t = b; b = c; c = t; }
+    if (a > b) { float t = a; a = b; b = t; }
+    return b;
+}
+
+static float cents_between(float a_hz, float b_hz)
+{
+    return 1200.0f * log2f(a_hz / b_hz);
+}
+
 static void update_tuner(void)
 {
-    if (pb.screen != SCREEN_TUNER || now_ms - last_tuner_ms < TUNER_INTERVAL_MS) { return; }
-    last_tuner_ms = now_ms;
-    float hz = 0.0f;
-    if (pitch_measure(&hz)) {
-        last_pitch_ms = now_ms;
-        pb_set_tuner_reading(true, hz);
-    } else if (now_ms - last_pitch_ms > TUNER_HOLD_MS) {
-        pb_set_tuner_reading(false, 0.0f);
+    static bool has_lock;
+    static bool has_pending;
+    static float pending_hz;
+    static float smoothed_hz;
+    static float history[3];
+    static uint8_t history_index;
+
+    if (pb.screen != SCREEN_TUNER) {
+        has_lock = false;
+        has_pending = false;
+        return;
     }
+    if (now_ms - last_tuner_ms < TUNER_INTERVAL_MS) { return; }
+    last_tuner_ms = now_ms;
+
+    float hz = 0.0f;
+    if (!pitch_measure(&hz)) {
+        if (now_ms - last_pitch_ms > TUNER_HOLD_MS) {
+            has_lock = false;
+            has_pending = false;
+            if (pb.tuner.signal) {
+                pb_set_tuner_reading(false, 0.0f);
+                events_this_millisecond = true;
+            }
+        }
+        return;
+    }
+
+    last_pitch_ms = now_ms;
+
+    // Coming from silence, or jumping to a different note/string: wait for two
+    // agreeing readings (20 ms) so single-frame pick transients or octave blips
+    // never flash wrong notes, then snap immediately.
+    if (!has_lock || fabsf(cents_between(hz, smoothed_hz)) > TUNER_SNAP_CENTS) {
+        if (has_pending && fabsf(cents_between(hz, pending_hz)) <= TUNER_CONFIRM_CENTS) {
+            smoothed_hz = 0.5f * (pending_hz + hz);
+            history[0] = history[1] = history[2] = smoothed_hz;
+            history_index = 0;
+            has_lock = true;
+            has_pending = false;
+            pb_set_tuner_reading(true, smoothed_hz);
+            events_this_millisecond = true;
+        } else {
+            pending_hz = hz;
+            has_pending = true;
+        }
+        return;
+    }
+
+    // Locked onto the current note: 3-sample median kills isolated jitter, and
+    // adaptive smoothing keeps the readout steady near tune while tracking peg turns.
+    has_pending = false;
+    history[history_index] = hz;
+    history_index = (uint8_t)((history_index + 1u) % 3u);
+    const float med_hz = median3(history[0], history[1], history[2]);
+    const float diff_cents = fabsf(cents_between(med_hz, smoothed_hz));
+    const float alpha = (diff_cents < 4.0f)  ? 0.25f
+                      : (diff_cents < 15.0f) ? 0.50f
+                                             : 0.80f;
+    smoothed_hz += alpha * (med_hz - smoothed_hz);
+    pb_set_tuner_reading(true, smoothed_hz);
+    events_this_millisecond = true;
 }
 
 // Carries out what the Looper screen asked for, and copies the looper's state to it.
@@ -129,10 +200,18 @@ static void update_looper(void)
     case LOOPER_ACTION_RECORD_OR_LAYER: looper_record_or_layer(); break;
     case LOOPER_ACTION_TOGGLE_PLAY:     looper_toggle_play();     break;
     case LOOPER_ACTION_ERASE:           looper_clear();           break;
+    case LOOPER_ACTION_ERASE_ALL:       looper_clear_all();       break;
     default: break;
     }
     looper_set_level((float)pb.looper.volume_percent / 100.0f);
-    pb_set_looper(looper_get_state(), looper_get_position_seconds(), looper_get_length_seconds());
+    uint8_t occupied_mask = 0;
+    looper_state_t slot_states[LOOPER_SLOT_COUNT];
+    for (int slot = 0; slot < (int)LOOPER_SLOT_COUNT; slot++) {
+        if (looper_slot_has_loop(slot)) { occupied_mask |= (uint8_t)(1U << slot); }
+        slot_states[slot] = looper_get_slot_state(slot);
+    }
+    pb_set_looper(looper_get_state(), looper_get_position_seconds(), looper_get_length_seconds(),
+                  looper_get_slot(), occupied_mask, slot_states);
     if (wanted == LOOPER_ACTION_RECORD_OR_LAYER && pb.looper.state == LOOPER_NO_CARD) {
         pb_toast("NO USABLE SD CARD", 2000);
     }
@@ -198,10 +277,12 @@ void ui_poll(void)
     }
     update_looper();
     update_tuner();
+    pedal_poll_synth(now_ms);
     update_cpu_load();
     keep_display_running();
 
-    if (events_this_millisecond || now_ms - last_frame_ms >= FRAME_INTERVAL_MS) {
+    const uint32_t frame_interval = pb_confetti_active() ? CONFETTI_FRAME_INTERVAL_MS : FRAME_INTERVAL_MS;
+    if (events_this_millisecond || now_ms - last_frame_ms >= frame_interval) {
         last_frame_ms = now_ms;
         const uint32_t start_cycle = DWT->CYCCNT;
         ui_render_frame();

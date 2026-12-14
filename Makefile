@@ -100,13 +100,16 @@ INCLUDES=
 DEFINES=
 
 # Select softfp or hardfp floating point. Default is softfp.
-VFP_SELECT=
+VFP_SELECT=hardfp
 
 # Additional / custom C compiler flags.
 #
 # NOTE: Includes and defines should use the INCLUDES and DEFINES variable
 # above.
-CFLAGS=
+# -O2 overrides Debug's -Og (while keeping -g symbols and VS Code Debug paths)
+# so every DSP/I2S/looper/SPI helper optimizes and inlines cleanly.
+# -fno-math-errno lets sqrtf() compile to a single FPU vsqrt.f32 instruction.
+CFLAGS=-O2 -fno-math-errno
 
 # Additional / custom C++ compiler flags.
 #

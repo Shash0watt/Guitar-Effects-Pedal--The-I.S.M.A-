@@ -20,13 +20,16 @@ static const screen_functions_t SCREENS[SCREEN_COUNT] = {
     [SCREEN_LOOPER]   = { screen_looper_draw,   screen_looper_input },
     [SCREEN_SETTINGS] = { screen_settings_draw, screen_settings_input },
     [SCREEN_SYSTEM]   = { screen_system_draw,   screen_system_input },
+    [SCREEN_EQ]       = { screen_eq_draw,       screen_eq_input },
 };
 
 uint32_t ui_render_frame(void)
 {
+    if (kit_update_theme()) { gfx_invalidate(); }
     gfx_begin_frame();
     gfx_rect(0, 0, GFX_WIDTH, GFX_HEIGHT, COLOR_BACKGROUND);
     if (pb.screen < SCREEN_COUNT) { SCREENS[pb.screen].draw(); }
+    kit_draw_confetti();
     return gfx_finish_frame();
 }
 

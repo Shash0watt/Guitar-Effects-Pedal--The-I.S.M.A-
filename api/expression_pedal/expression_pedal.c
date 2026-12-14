@@ -13,6 +13,7 @@
 //            -> volume curve -> expression_pedal_volume()
 #include "../board.h"
 #include <math.h>
+#include <stdio.h>
 
 // The ends are moved in from the measured ~800 and ~2905 by more than the
 // filtered noise, so heel down always gives exactly 0 and toe down exactly 1.
@@ -44,6 +45,7 @@ static int plugged_in_ms;
 
 bool expression_pedal_is_connected(void)  { return connected; }
 float expression_pedal_position(void)     { return position; }
+__attribute__((optimize("O2")))
 float expression_pedal_volume(void)       { return connected ? volume : 1.0f; }
 
 static float position_from_code(float code)
@@ -99,4 +101,19 @@ void poll_expression_pedal(void)
     position = position_from_code(filtered_code);
     volume = volume_from_position(position);
     connected = true;               // last: position and volume are already right
+}
+
+void print_expression_pedal_status(void)
+{
+    static bool was_connected;
+    const bool is_connected = connected;
+    if (is_connected == was_connected) { return; }
+    was_connected = is_connected;
+    if (is_connected) {
+        printf("expression pedal detected (adc=%u, pos=%d%%)\n",
+               (unsigned)dbg_expression_code, (int)(position * 100.0f + 0.5f));
+    } else {
+        printf("expression pedal disconnected (adc=%u)\n",
+               (unsigned)dbg_expression_code);
+    }
 }

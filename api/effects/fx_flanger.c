@@ -39,6 +39,7 @@ void fx_flanger_set_mix(fx_flanger_t *state, float mix_percent)
     state->mix.target = fx_clamp(mix_percent / 100.0f, 0.0f, 1.0f);
 }
 
+__attribute__((optimize("O2")))
 void fx_flanger_process(fx_flanger_t *state, const float *input, float *output, uint32_t num_samples)
 {
     const float min_delay = MIN_DELAY_MS * 0.001f * state->sample_rate;

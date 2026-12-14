@@ -7,7 +7,123 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize ("O2")
+#endif
+
 const float KNOB_X[4] = { 60.0f, 180.0f, 300.0f, 420.0f };
+
+static const kit_palette_t KIT_PALETTE_DARK = {
+    .background       = 0x0b0d10,
+    .panel            = 0x12171c,
+    .panel_edge       = 0x1e252c,
+    .board            = 0x0f1317,
+    .rail             = 0x151a20,
+    .rail_edge        = 0x1d242b,
+    .shadow           = 0x040506,
+    .cable            = 0x3a424a,
+    .cable_core       = 0x4b545d,
+    .plug             = 0x8c959e,
+    .plug_boot        = 0x262c32,
+    .socket_ring      = 0x59626b,
+    .socket_hole      = 0x050607,
+    .jack_box         = 0x1a1f25,
+    .jack_box_edge    = 0x272e36,
+    .cream            = 0xefe6d2,
+    .label            = 0xb9ae97,
+    .muted            = 0x77818c,
+    .dim              = 0x3a424b,
+    .hairline         = 0x1a2027,
+    .amber            = 0xffb23e,
+    .amber_dim        = 0xa8701f,
+    .led_on           = 0xff3b30,
+    .led_glow         = 0x6e1a14,
+    .led_off          = 0x3a1613,
+    .led_bezel        = 0x16191c,
+    .green            = 0x8fd16a,
+    .engaged          = 0x6fcf7f,
+    .engaged_bg       = 0x132018,
+    .bypass_red       = 0xd8322a,
+    .warning_bg       = 0x3d1311,
+    .warning_text     = 0xff6a5c,
+    .segment_off      = 0x20262d,
+    .tuner_center_off = 0x2b3f20,
+    .tick             = 0x39414a,
+    .tick_end         = 0x5a636c,
+    .dial_rim         = 0x2b323a,
+    .dial_skirt       = 0x171b20,
+    .dial_cap         = 0x23292f,
+    .toast_bg         = 0x2a2110,
+};
+
+static const kit_palette_t KIT_PALETTE_LIGHT = {
+    .background       = 0xe9edf2,
+    .panel            = 0xffffff,
+    .panel_edge       = 0xbec7d1,
+    .board            = 0xe0e6ec,
+    .rail             = 0xd2dae2,
+    .rail_edge        = 0xb8c2cd,
+    .shadow           = 0xb0bac5,
+    .cable            = 0x505a64,
+    .cable_core       = 0x707b86,
+    .plug             = 0x4b545e,
+    .plug_boot        = 0x2c333a,
+    .socket_ring      = 0x6e7882,
+    .socket_hole      = 0x1e2328,
+    .jack_box         = 0xf8fafc,
+    .jack_box_edge    = 0xb0bac5,
+    .cream            = 0x14181e,
+    .label            = 0x3a434e,
+    .muted            = 0x606b77,
+    .dim              = 0xa4aeb8,
+    .hairline         = 0xcad2db,
+    .amber            = 0xc86400,
+    .amber_dim        = 0xd98a2b,
+    .led_on           = 0xd9261c,
+    .led_glow         = 0xe86b64,
+    .led_off          = 0x6b3a37,
+    .led_bezel        = 0x3b424a,
+    .green            = 0x1f8a3c,
+    .engaged          = 0x198744,
+    .engaged_bg       = 0xdff5e6,
+    .bypass_red       = 0xd12820,
+    .warning_bg       = 0xfde2e0,
+    .warning_text     = 0xb81d13,
+    .segment_off      = 0xcfd6de,
+    .tuner_center_off = 0xb8e0c2,
+    .tick             = 0x9aa4af,
+    .tick_end         = 0x555f6a,
+    .dial_rim         = 0x8c96a2,
+    .dial_skirt       = 0xdce2e8,
+    .dial_cap         = 0xffffff,
+    .toast_bg         = 0xfff1d6,
+};
+
+const kit_palette_t *kit_colors = &KIT_PALETTE_DARK;
+
+bool kit_update_theme(void)
+{
+    const bool light = (int)pb.settings[SETTING_LIGHT_MODE] == LIGHT_MODE_ON;
+    const kit_palette_t *target = light ? &KIT_PALETTE_LIGHT : &KIT_PALETTE_DARK;
+    if (kit_colors == target) { return false; }
+    kit_colors = target;
+    return true;
+}
+
+// Precomputed (sin, -cos) unit vectors for the 11 dial tick angles (-135..+135 deg).
+static const float DIAL_TICK_DIR[11][2] = {
+    { -0.7071068f, +0.7071068f },  // -135 deg
+    { -0.9510565f, +0.3090170f },  // -108 deg
+    { -0.9876883f, -0.1564345f },  // -81 deg
+    { -0.8090170f, -0.5877853f },  // -54 deg
+    { -0.4539905f, -0.8910065f },  // -27 deg
+    { +0.0000000f, -1.0000000f },  // +0 deg
+    { +0.4539905f, -0.8910065f },  // +27 deg
+    { +0.8090170f, -0.5877853f },  // +54 deg
+    { +0.9876883f, -0.1564345f },  // +81 deg
+    { +0.9510565f, +0.3090170f },  // +108 deg
+    { +0.7071068f, +0.7071068f },  // +135 deg
+};
 
 // The board strip's horizontal layout (the vertical numbers are in kit.h).
 #define BOARD_LEFT      12.0f
@@ -111,20 +227,66 @@ void kit_draw_header(const char *const *crumbs, int count)
     kit_draw_toast();
 }
 
-static void draw_soft_key_line(float cx, float y, bool is_turn, const char *text, bool highlight)
+static float measure_soft_key_line(const char *text, float max_width, const font_t *font, float icon_w,
+                                   float *out_spacing, char *fitted, size_t size)
 {
-    const float text_width = gfx_measure(text, &font_small, 1.0f);
-    const float left = cx - (text_width + 14) / 2;
+    const float avail = max_width - icon_w;
+    float spacing = font == &font_mid ? 0.6f : 0.8f;
+    if (gfx_measure(text, font, spacing) > avail) { spacing = 0.0f; }
+    kit_fit_text(text, avail, font, spacing, fitted, size);
+    *out_spacing = spacing;
+    return icon_w + gfx_measure(fitted, font, spacing);
+}
+
+static void draw_soft_key_line(float left, float y, bool is_turn, bool large, const font_t *font,
+                               const char *fitted, float spacing, bool highlight)
+{
+    const float outer_r = large ? 5.8f : 4.8f;
+    const float inner_r = large ? 3.5f : 2.9f;
+    const float cx = left + outer_r + 0.4f;
+    const float text_x = left + (large ? 16.0f : 14.0f);
+
     if (is_turn) {
-        gfx_ring(left + 5, y, 5, 3, -60, 200, COLOR_MUTED);
-        const float arrow[3][2] = { { left + 6, y - 7 }, { left + 11, y - 4 }, { left + 6, y - 1 } };
+        // gfx_ring angles run clockwise from 12 o'clock (0 deg). Sweep from 75 deg
+        // (lower-right) around bottom and left to 355 deg (top), with the arrowhead
+        // at 12 o'clock pointing clockwise into the open upper-right gap.
+        gfx_ring(cx, y, outer_r, inner_r, 75.0f, 355.0f, COLOR_MUTED);
+        const float mid_r = (outer_r + inner_r) * 0.5f;
+        const float ah = large ? 3.0f : 2.5f;
+        const float aw = large ? 4.4f : 3.7f;
+        const float arrow[3][2] = {
+            { cx - 0.6f, y - mid_r - ah },
+            { cx - 0.6f + aw, y - mid_r },
+            { cx - 0.6f, y - mid_r + ah },
+        };
         gfx_polygon(arrow, 3, COLOR_MUTED);
     } else {
-        gfx_circle(left + 5, y, 5, COLOR_MUTED);
-        gfx_circle(left + 5, y, 2, COLOR_BACKGROUND);
+        gfx_circle(cx, y, outer_r - 0.2f, COLOR_MUTED);
+        gfx_circle(cx, y, large ? 2.5f : 2.0f, COLOR_BACKGROUND);
     }
-    gfx_text(text, left + 14, y, TEXT_STYLE(font_small, highlight ? COLOR_AMBER : COLOR_LABEL,
-                                            .baseline = BASELINE_MIDDLE, .letter_spacing = 1));
+    gfx_text(fitted, text_x, y,
+             (text_style_t){ .font = font, .color = highlight ? COLOR_AMBER : COLOR_LABEL,
+                             .baseline = BASELINE_MIDDLE, .letter_spacing = spacing });
+}
+
+// Large 28x28 2x2 knob-quadrant badge (0=TL, 1=TR, 2=BL, 3=BR) so each
+// 1x4 soft-key slot is unmistakable from standing height.
+static void draw_quad_badge(float x, float y, int active_knob, bool active, bool highlight)
+{
+    const rgb_t edge = !active ? COLOR_HAIRLINE : (highlight ? COLOR_AMBER_DIM : COLOR_PANEL_EDGE);
+    const rgb_t bg = active ? COLOR_PANEL : COLOR_BACKGROUND;
+    gfx_round_rect(x, y, 28, 28, 6, edge);
+    gfx_round_rect(x + 1, y + 1, 26, 26, 5, bg);
+
+    for (int i = 0; i < 4; i++) {
+        const float cx = x + ((i & 1) ? 20.0f : 8.0f);
+        const float cy = y + (((i >> 1) & 1) ? 20.0f : 8.0f);
+        if (i == active_knob) {
+            gfx_circle(cx, cy, 4.6f, active ? COLOR_AMBER : COLOR_DIM);
+        } else {
+            gfx_circle(cx, cy, 3.6f, active ? COLOR_DIM : COLOR_HAIRLINE);
+        }
+    }
 }
 
 void kit_draw_soft_keys(const soft_key_t *const keys[4])
@@ -133,16 +295,39 @@ void kit_draw_soft_keys(const soft_key_t *const keys[4])
     gfx_rect(0, 284, GFX_WIDTH, 1, COLOR_HAIRLINE);
     for (int index = 0; index < 4; index++) {
         const soft_key_t *key = keys[index];
-        const float cx = KNOB_X[index];
-        if (index) { gfx_rect((float)index * 120, 290, 1, 24, COLOR_HAIRLINE); }
+        const float cell_x = (float)index * 120.0f;
+        if (index) { gfx_rect(cell_x, 288, 1, 28, COLOR_HAIRLINE); }
+
+        // Quadrant badge occupies cell_x + 5 .. cell_x + 33; center the action block
+        // in the remaining 87 px between the badge (cell_x + 33) and next cell (cell_x + 120).
+        draw_quad_badge(cell_x + 5.0f, 288.0f, index, key != NULL, key && key->highlight);
+
+        const float area_cx = cell_x + 76.5f;
+        const float max_width = 81.0f;
         if (!key) {
-            gfx_text(GLYPH_EMDASH, cx, 302, TEXT_STYLE(font_small, COLOR_DIM, .align = ALIGN_CENTER, .baseline = BASELINE_MIDDLE));
+            gfx_text(GLYPH_EMDASH, area_cx, 302.0f,
+                     TEXT_STYLE(font_mid, COLOR_DIM, .align = ALIGN_CENTER, .baseline = BASELINE_MIDDLE));
             continue;
         }
+
         const int lines = (key->turn ? 1 : 0) + (key->press ? 1 : 0);
+        // Single-line keys step up to font_mid (16 px) + larger 12 px icon whenever they fit.
+        const bool try_large = (lines == 1);
+        const char *single_text = key->turn ? key->turn : key->press;
+        const bool use_large = try_large && (16.0f + gfx_measure(single_text, &font_mid, 0.0f) <= max_width);
+        const font_t *font = use_large ? &font_mid : &font_small;
+        const float icon_w = use_large ? 16.0f : 14.0f;
+
+        char turn_fit[24], press_fit[24];
+        float turn_spacing = 0.8f, press_spacing = 0.8f;
+        const float turn_w = key->turn ? measure_soft_key_line(key->turn, max_width, font, icon_w, &turn_spacing, turn_fit, sizeof(turn_fit)) : 0.0f;
+        const float press_w = key->press ? measure_soft_key_line(key->press, max_width, font, icon_w, &press_spacing, press_fit, sizeof(press_fit)) : 0.0f;
+        const float block_w = fmaxf(turn_w, press_w);
+        const float block_left = area_cx - block_w / 2.0f;
+
         int line = 0;
-        if (key->turn)  { draw_soft_key_line(cx, lines == 1 ? 302.0f : 294.0f + 16.0f * (float)line++, true, key->turn, key->highlight); }
-        if (key->press) { draw_soft_key_line(cx, lines == 1 ? 302.0f : 294.0f + 16.0f * (float)line++, false, key->press, key->highlight); }
+        if (key->turn)  { draw_soft_key_line(block_left, lines == 1 ? 302.0f : 293.5f + 17.0f * (float)line++, true, use_large, font, turn_fit, turn_spacing, key->highlight); }
+        if (key->press) { draw_soft_key_line(block_left, lines == 1 ? 302.0f : 293.5f + 17.0f * (float)line++, false, use_large, font, press_fit, press_spacing, key->highlight); }
     }
 }
 
@@ -228,7 +413,7 @@ void kit_draw_pedal_tile(const slot_t *slot, float x, float width)
     const fx_info_t *info = &FX_LIBRARY[slot->type];
     const rgb_t body = info->color;
     const float y = BOARD_TILE_TOP, height = BOARD_TILE_HEIGHT, cx = x + width / 2;
-    const rgb_t ink = kit_is_light(body) ? 0x1d160a : COLOR_CREAM;
+    const rgb_t ink = kit_is_light(body) ? 0x1d160a : 0xefe6d2;
     gfx_round_rect(x + 2, y + 3, width, height, 8, COLOR_SHADOW);
     gfx_round_rect(x, y, width, height, 8, kit_shade(body, 0.55f));
     gfx_round_rect(x + 2, y + 2, width - 4, height - 4, 7, body);
@@ -245,7 +430,7 @@ void kit_draw_pedal_tile(const slot_t *slot, float x, float width)
         gfx_circle(knob_x, knob_y, radius + 1, kit_shade(body, 0.45f));
         gfx_circle(knob_x, knob_y, radius, COLOR_MINI_KNOB);
         kit_point_at(knob_x, knob_y, radius - 1, kit_knob_angle(pb_value_fraction(slot, n)), &pointer_x, &pointer_y);
-        gfx_line(knob_x, knob_y, pointer_x, pointer_y, 2, COLOR_CREAM);
+        gfx_line(knob_x, knob_y, pointer_x, pointer_y, 2, COLOR_MINI_KNOB_POINTER);
     }
 
     // Narrow tiles (five or more pedals on a page) drop to the small font rather than cut the name.
@@ -376,12 +561,11 @@ board_layout_t kit_draw_board(board_options_t options)
 
 void kit_draw_dial(float cx, float cy, float fraction, rgb_t pointer_color, float radius)
 {
+    const float r0 = radius + 4.0f, r1 = radius + 8.0f;
     for (int tick = 0; tick <= 10; tick++) {
-        const float angle = kit_knob_angle((float)tick / 10.0f);
-        float x0, y0, x1, y1;
-        kit_point_at(cx, cy, radius + 4, angle, &x0, &y0);
-        kit_point_at(cx, cy, radius + 8, angle, &x1, &y1);
-        gfx_line(x0, y0, x1, y1, 2, tick == 0 || tick == 10 ? COLOR_TICK_END : COLOR_TICK);
+        const float ux = DIAL_TICK_DIR[tick][0], uy = DIAL_TICK_DIR[tick][1];
+        gfx_line(cx + r0 * ux, cy + r0 * uy, cx + r1 * ux, cy + r1 * uy,
+                 2, tick == 0 || tick == 10 ? COLOR_TICK_END : COLOR_TICK);
     }
     gfx_circle(cx, cy, radius, COLOR_DIAL_RIM);
     gfx_circle(cx, cy, radius - 2, COLOR_DIAL_SKIRT);
@@ -392,4 +576,124 @@ void kit_draw_dial(float cx, float cy, float fraction, rgb_t pointer_color, floa
     kit_point_at(cx, cy, 6, angle, &x0, &y0);
     kit_point_at(cx, cy, radius - 3, angle, &x1, &y1);
     gfx_line(x0, y0, x1, y1, 4, pointer_color);
+}
+
+
+// ============================================================================
+// Confetti easter egg (triggered by pressing Encoder 5)
+// ============================================================================
+
+#define CONFETTI_COUNT      56
+#define CONFETTI_DRAG       2.6f
+#define CONFETTI_FADE_MS    260u
+
+static uint32_t confetti_hash(uint32_t x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+static float confetti_unit(uint32_t h)
+{
+    return (float)(h & 0xFFFFu) * (1.0f / 65535.0f);
+}
+
+void kit_draw_confetti(void)
+{
+    if (!pb_confetti_active()) { return; }
+
+    static const rgb_t COLORS[8] = {
+        0xff3b5c,   // coral red
+        0xffb800,   // gold
+        0x00c2ff,   // electric cyan
+        0x22d96c,   // emerald green
+        0xff4fd8,   // vivid magenta
+        0x9359ff,   // violet
+        0xff7426,   // tangerine
+        0x00d9b8,   // bright teal
+    };
+
+    const uint32_t now_ms = kit_now();
+    const float elapsed_s = (float)(now_ms - pb.confetti.start_ms) * 0.001f;
+    const uint32_t remaining_ms = pb.confetti.until - now_ms;
+    const float end_scale = remaining_ms < CONFETTI_FADE_MS
+                          ? (float)remaining_ms / (float)CONFETTI_FADE_MS
+                          : 1.0f;
+    if (end_scale <= 0.1f) { return; }
+
+    const uint32_t base_seed = pb.confetti.seed;
+
+    for (int i = 0; i < CONFETTI_COUNT; i++) {
+        const uint32_t h0 = confetti_hash(base_seed ^ ((uint32_t)i * 0x9e3779b9u));
+        const uint32_t h1 = confetti_hash(h0 + 0x85ebca6bu);
+        const uint32_t h2 = confetti_hash(h1 + 0xc2b2ae35u);
+        const uint32_t h3 = confetti_hash(h2 + 0x27d4eb2fu);
+
+        const float delay = confetti_unit(h0) * 0.12f;
+        const float t = elapsed_s + 0.045f - delay;
+        if (t <= 0.0f) { continue; }
+
+        const float u_vx     = confetti_unit(h0 >> 16);
+        const float u_vy     = confetti_unit(h1);
+        const float u_fall   = confetti_unit(h1 >> 16);
+        const float u_sway   = confetti_unit(h2);
+        const float u_spin   = confetti_unit(h2 >> 16);
+        const float u_tumble = confetti_unit(h3);
+        const float u_size   = confetti_unit(h3 >> 16);
+
+        float x0, vx0, vy0;
+        const int cannon = i % 3;
+        if (cannon == 0) {
+            // Bottom-left popper firing up and right across the screen.
+            x0 = 18.0f + u_sway * 14.0f;
+            vx0 = 140.0f + u_vx * 920.0f;
+            vy0 = -(560.0f + u_vy * 540.0f);
+        } else if (cannon == 1) {
+            // Bottom-right popper firing up and left across the screen.
+            x0 = (GFX_WIDTH - 18.0f) - u_sway * 14.0f;
+            vx0 = -(140.0f + u_vx * 920.0f);
+            vy0 = -(560.0f + u_vy * 540.0f);
+        } else {
+            // Center fountain filling the middle and upper arc.
+            x0 = (GFX_WIDTH * 0.5f) + (u_sway - 0.5f) * 90.0f;
+            vx0 = (u_vx - 0.5f) * 1160.0f;
+            vy0 = -(620.0f + u_vy * 520.0f);
+        }
+
+        const float y0 = (float)GFX_HEIGHT - 4.0f;
+        const float v_term = 148.0f + u_fall * 72.0f;
+        const float e = expf(-CONFETTI_DRAG * t);
+        const float drag_t = (1.0f - e) / CONFETTI_DRAG;
+
+        const float sway_amp = 14.0f + u_sway * 22.0f;
+        const float sway_freq = 4.5f + u_fall * 4.5f;
+        const float sway_phase = u_spin * 6.2831853f;
+
+        const float x = x0 + vx0 * drag_t + sway_amp * sinf(sway_freq * t + sway_phase) * (1.0f - e);
+        const float y = y0 + (vy0 - v_term) * drag_t + v_term * t;
+
+        if (x < -12.0f || x > (float)GFX_WIDTH + 12.0f || y < -12.0f || y > (float)GFX_HEIGHT + 12.0f) {
+            continue;
+        }
+
+        const rgb_t base_color = COLORS[((uint32_t)i + (base_seed & 7u)) & 7u];
+        if ((i & 3) == 0) {
+            const float radius = (2.3f + u_size * 1.4f) * end_scale;
+            gfx_circle(x, y, radius, base_color);
+        } else {
+            const float spin_dir = (h2 & 1u) ? 1.0f : -1.0f;
+            const float spin_angle = u_spin * 6.2831853f + spin_dir * (4.0f + u_tumble * 7.0f) * t;
+            const float tumble = fabsf(cosf(u_tumble * 6.2831853f + (6.0f + u_spin * 8.0f) * t));
+            const float half_len = (3.8f + u_size * 2.2f) * end_scale;
+            const float thickness = (1.5f + 3.5f * tumble) * end_scale;
+            const float hx = half_len * cosf(spin_angle);
+            const float hy = half_len * sinf(spin_angle);
+            const rgb_t color = kit_shade(base_color, 0.78f + 0.32f * tumble);
+            gfx_line(x - hx, y - hy, x + hx, y + hy, thickness, color);
+        }
+    }
 }

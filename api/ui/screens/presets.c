@@ -1,4 +1,4 @@
-// Presets screen: the 8 stored presets, load one or save the working board into one.
+// Presets screen: the stored presets, load one or save the working board into one.
 // Port of ui-prototype/pedalboard/screens/presets.js.
 //
 // Controls:
@@ -67,7 +67,7 @@ static bool is_save_armed(void) {
 }
 
 static bool can_save_here(void) {
-    return pb.cursor.presets != PB_PASSTHROUGH_PRESET;
+    return !pb_preset_is_locked(pb.cursor.presets);
 }
 
 static void disarm_save(void) {

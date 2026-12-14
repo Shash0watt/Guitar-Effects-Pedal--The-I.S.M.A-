@@ -40,6 +40,7 @@ void fx_chorus_set_tone(fx_chorus_t *state, float tone)
     state->tone.target = fx_one_pole_coefficient(cutoff_hz, state->sample_rate);
 }
 
+__attribute__((optimize("O2")))
 void fx_chorus_process(fx_chorus_t *state, const float *input, float *output, uint32_t num_samples)
 {
     const float center = CENTER_MS * 0.001f * state->sample_rate;

@@ -29,8 +29,15 @@
  */
 
 #include "pitch.h"
+#include "../effects/fx_biquad.h"
 
 #include <math.h>
+#include <string.h>
+
+// Optimise YIN even in Debug builds so pitch_measure() takes ~1-2 ms instead of ~10 ms.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize ("O2")
+#endif
 
 /* === Ring buffer (written by the audio interrupt) === */
 
@@ -88,13 +95,21 @@
  * far deeper than the one we picked, the picked one was only half the period.
  * Dips already below OCTAVE_CHECK_MIN_DIP are clean enough to trust as they
  * are; this also keeps two tiny noise-level numbers from being compared. */
-#define OCTAVE_CHECK_MIN_DIP 0.05f
-#define OCTAVE_CHECK_RATIO   0.4f
+#define OCTAVE_CHECK_MIN_DIP 0.01f
+#define OCTAVE_CHECK_RATIO   0.65f
+#define MAX_ACCEPTED_DIP     0.20f
+
+/* Harmonic-suppression low-pass applied inside pitch_measure() before YIN.
+ * Keeps fundamentals up to 1 kHz intact while suppressing upper pick-attack
+ * overtones that cause octave errors on low strings. */
+#define TUNER_LPF_HZ         1400.0f
+#define TUNER_LPF_Q          0.7071f
 
 /* Level gate: RMS of the low-passed input, as a fraction of full scale.
- * 0.003 is -50 dBFS (about 100 counts): below it there is nothing worth
- * tuning, only hiss and hum, so it reports nothing. */
-#define MIN_RMS_LEVEL    0.003f
+ * Because pedal.c feeds the tuner with a +12 dB (4x) boost, 0.004 corresponds
+ * to about -60 dBFS at the ADC: sensitive to quiet decay and high strings
+ * while still gating out silence once 60/120 Hz hum is notched out. */
+#define MIN_RMS_LEVEL    0.004f
 #define FULL_SCALE       32768.0f
 
 _Static_assert((RING_LENGTH & RING_INDEX_MASK) == 0U, "ring length must be a power of two");
@@ -113,9 +128,15 @@ static volatile uint32_t ring_write_index;   /* where the next sample goes */
 static float analysis_samples[SNAPSHOT_LENGTH];        /* raw, then low-passed */
 static float coarse_samples[COARSE_LENGTH];            /* every 4th low-passed sample */
 static float normalized_difference[COARSE_MAX_LAG + 1U];
+static fx_biquad_coefficients_t tuner_lpf;
+static bool tuner_lpf_ready;
+static fx_biquad_coefficients_t fast_coarse_lpf;
+static bool fast_coarse_lpf_ready;
 
 void pitch_capture_sample(int32_t sample)
 {
+    if (sample > 32767)  { sample = 32767; }
+    if (sample < -32768) { sample = -32768; }
     uint32_t index = ring_write_index;
     ring_buffer[index] = (int16_t)sample;
     /* pitch_measure() only ever runs between two of these interrupts, so it
@@ -164,10 +185,17 @@ static void lowpass_in_place(float *values)
 }
 
 /* Scales the samples to +-1, subtracts their average (DC offset from the
- * converter would otherwise look like a huge difference at every lag) and
- * returns their RMS level as a fraction of full scale. */
-static float remove_dc_and_measure_level(float *values, uint32_t length)
+ * converter would otherwise look like a huge difference at every lag), runs
+ * a 1.4 kHz 2-pole Butterworth low-pass to suppress upper harmonics and hiss,
+ * and returns the band-limited RMS level as a fraction of full scale. */
+static float condition_and_measure_level(float *values, uint32_t length)
 {
+    if (!tuner_lpf_ready)
+    {
+        fx_biquad_low_pass(&tuner_lpf, (float)PITCH_SAMPLE_RATE_HZ, TUNER_LPF_HZ, TUNER_LPF_Q);
+        tuner_lpf_ready = true;
+    }
+
     const float scale = 1.0f / (LOWPASS_GAIN * FULL_SCALE);
     float sum = 0.0f;
     for (uint32_t sample_index = 0; sample_index < length; sample_index++)
@@ -177,11 +205,14 @@ static float remove_dc_and_measure_level(float *values, uint32_t length)
     }
     float mean = sum / (float)length;
 
+    fx_biquad_state_t lpf_state;
+    memset(&lpf_state, 0, sizeof(lpf_state));
     float sum_of_squares = 0.0f;
     for (uint32_t sample_index = 0; sample_index < length; sample_index++)
     {
-        values[sample_index] -= mean;
-        sum_of_squares += values[sample_index] * values[sample_index];
+        float y = fx_biquad_process(&tuner_lpf, &lpf_state, values[sample_index] - mean);
+        values[sample_index] = y;
+        sum_of_squares += y * y;
     }
     return sqrtf(sum_of_squares / (float)length);
 }
@@ -381,10 +412,10 @@ bool pitch_measure(float *hz)
 {
     copy_latest_samples(analysis_samples);
     lowpass_in_place(analysis_samples);
-    float level = remove_dc_and_measure_level(analysis_samples, FILTERED_LENGTH);
+    float level = condition_and_measure_level(analysis_samples, FILTERED_LENGTH);
     if (level < MIN_RMS_LEVEL)
     {
-        return false;   /* silence or hum */
+        return false;   /* silence or noise floor */
     }
 
     keep_every_fourth_sample(analysis_samples, coarse_samples);
@@ -398,12 +429,164 @@ bool pitch_measure(float *hz)
 
     float dip_depth;
     float period = refine_period(analysis_samples, coarse_period * (float)DECIMATION, &dip_depth);
-    if (period <= 0.0f)
+    if (period <= 0.0f || dip_depth > MAX_ACCEPTED_DIP)
     {
-        return false;   /* unsteady */
+        return false;   /* unsteady or noisy transient */
     }
     period = correct_octave_error(analysis_samples, normalized_difference,
                                   coarse_period, period, dip_depth);
     *hz = (float)PITCH_SAMPLE_RATE_HZ / period;
+    return true;
+}
+
+/* ============================================================================
+ * Low-latency synth pitch detector (newest-aligned YIN + early exit)
+ * ============================================================================
+ * Standard pitch_measure() compares the OLDEST samples in its 39 ms buffer,
+ * throwing away ~15-22 ms of the newest audio on mid/high notes.
+ * pitch_measure_fast() anchors the comparison window to the NEWEST 10.9 ms
+ * of audio, filters at the 11.7 kHz coarse rate (4x less work), exits early
+ * once the first dip and its octave check are computed, and refines on a
+ * 5.5 ms full-rate window. */
+
+#define FAST_MIN_HZ             72U
+#define FAST_COARSE_WINDOW      128U    /* 512 full-rate samples = 10.9 ms */
+#define FAST_MIN_LAG            COARSE_MIN_LAG
+#define FAST_MAX_LAG            (PITCH_SAMPLE_RATE_HZ / (DECIMATION * FAST_MIN_HZ) + 2U)
+#define FAST_COARSE_LENGTH      (FAST_COARSE_WINDOW + FAST_MAX_LAG)
+#define FAST_FINE_WINDOW        256U    /* 5.46 ms full-rate refinement */
+#define FAST_FINE_RADIUS        2U
+#define FAST_FILTERED_LENGTH    ((FAST_COARSE_LENGTH - 1U) * DECIMATION + FAST_FINE_RADIUS + 4U)
+#define FAST_SNAPSHOT_LENGTH    (FAST_FILTERED_LENGTH + SAMPLES_LOST_TO_LOWPASS)
+#define FAST_YIN_THRESHOLD      0.17f
+#define FAST_MAX_ACCEPTED_DIP   0.22f
+
+_Static_assert(FAST_SNAPSHOT_LENGTH <= SNAPSHOT_LENGTH, "fast snapshot fits in analysis_samples");
+_Static_assert(FAST_COARSE_LENGTH <= COARSE_LENGTH, "fast coarse fits in coarse_samples");
+_Static_assert(FAST_MAX_LAG <= COARSE_MAX_LAG, "fast lags fit in normalized_difference");
+
+bool pitch_measure_fast(float *hz, float *dip_out)
+{
+    /* 1. Copy only the newest ~25 ms from the ring buffer. */
+    uint32_t read_index = (ring_write_index - FAST_SNAPSHOT_LENGTH) & RING_INDEX_MASK;
+    for (uint32_t i = 0; i < FAST_SNAPSHOT_LENGTH; i++) {
+        analysis_samples[i] = (float)ring_buffer[read_index];
+        read_index = (read_index + 1U) & RING_INDEX_MASK;
+    }
+
+    /* 2. Triangle anti-alias low-pass before 4x decimation. */
+    moving_sum_in_place(analysis_samples, FAST_SNAPSHOT_LENGTH - (MOVING_SUM_LENGTH - 1U));
+    moving_sum_in_place(analysis_samples, FAST_FILTERED_LENGTH);
+
+    /* 3. Decimate to 11.7 kHz, scale, remove DC, and apply 1.4 kHz Butterworth LPF
+     *    on only 293 coarse samples (6x faster than filtering at 46.875 kHz). */
+    const float scale = 1.0f / (LOWPASS_GAIN * FULL_SCALE);
+    const uint32_t dec_start = FAST_FILTERED_LENGTH - 1U - (FAST_COARSE_LENGTH - 1U) * DECIMATION;
+    float sum = 0.0f;
+    for (uint32_t i = 0; i < FAST_COARSE_LENGTH; i++) {
+        float v = analysis_samples[dec_start + i * DECIMATION] * scale;
+        coarse_samples[i] = v;
+        sum += v;
+    }
+    const float mean = sum / (float)FAST_COARSE_LENGTH;
+
+    if (!fast_coarse_lpf_ready) {
+        fx_biquad_low_pass(&fast_coarse_lpf, (float)PITCH_SAMPLE_RATE_HZ / (float)DECIMATION,
+                           TUNER_LPF_HZ, TUNER_LPF_Q);
+        fast_coarse_lpf_ready = true;
+    }
+    fx_biquad_state_t lpf_state = { 0.0f, 0.0f };
+    const uint32_t base = FAST_COARSE_LENGTH - FAST_COARSE_WINDOW;
+    float newest_energy = 0.0f;
+    for (uint32_t i = 0; i < FAST_COARSE_LENGTH; i++) {
+        float y = fx_biquad_process(&fast_coarse_lpf, &lpf_state, coarse_samples[i] - mean);
+        coarse_samples[i] = y;
+        if (i >= base) { newest_energy += y * y; }
+    }
+    /* Gate on the NEWEST 10.9 ms only so fresh notes pass immediately. */
+    if (sqrtf(newest_energy / (float)FAST_COARSE_WINDOW) < MIN_RMS_LEVEL) {
+        return false;
+    }
+
+    /* 4. Newest-aligned YIN with early exit once the first dip + octave check finish. */
+    float running_sum = 0.0f;
+    normalized_difference[0] = 1.0f;
+    uint32_t first_dip_lag = 0U;
+    uint32_t stop_lag = FAST_MAX_LAG;
+
+    for (uint32_t lag = 1U; lag <= stop_lag; lag++) {
+        /* Compares coarse[base - lag .. base - lag + W - 1] vs coarse[base .. base + W - 1]. */
+        float diff = difference_at_lag(&coarse_samples[base - lag], FAST_COARSE_WINDOW, lag);
+        running_sum += diff;
+        normalized_difference[lag] = (running_sum > 0.0f)
+                                   ? diff * (float)lag / running_sum
+                                   : 1.0f;
+
+        if (first_dip_lag == 0U && lag > FAST_MIN_LAG
+            && normalized_difference[lag - 1U] < FAST_YIN_THRESHOLD
+            && normalized_difference[lag] >= normalized_difference[lag - 1U]) {
+            first_dip_lag = lag - 1U;
+            /* Only continue far enough to check 2x lag for an octave error. */
+            uint32_t octave_end = 2U * first_dip_lag + 4U;
+            if (octave_end < stop_lag) { stop_lag = octave_end; }
+        }
+    }
+
+    if (first_dip_lag < FAST_MIN_LAG || first_dip_lag >= stop_lag) {
+        return false;
+    }
+
+    /* Quick octave check at 2x lag (if inside range and significantly deeper). */
+    uint32_t chosen_lag = first_dip_lag;
+    float best_norm = normalized_difference[first_dip_lag];
+    if (best_norm >= OCTAVE_CHECK_MIN_DIP) {
+        uint32_t dbl = 2U * first_dip_lag;
+        if (dbl > FAST_MIN_LAG && dbl < stop_lag) {
+            /* Check small neighborhood around 2x lag. */
+            uint32_t best_dbl = dbl;
+            if (normalized_difference[dbl - 1U] < normalized_difference[best_dbl]) best_dbl = dbl - 1U;
+            if (normalized_difference[dbl + 1U] < normalized_difference[best_dbl]) best_dbl = dbl + 1U;
+            if (normalized_difference[best_dbl] < OCTAVE_CHECK_RATIO * best_norm) {
+                chosen_lag = best_dbl;
+                best_norm = normalized_difference[best_dbl];
+            }
+        }
+    }
+
+    if (best_norm > FAST_MAX_ACCEPTED_DIP) {
+        return false;
+    }
+
+    /* 5. Fast full-rate parabolic refinement on the newest 5.5 ms. */
+    float coarse_period = interpolated_lag(normalized_difference, chosen_lag);
+    int32_t center_lag = (int32_t)lroundf(coarse_period * (float)DECIMATION);
+    int32_t first_fine = center_lag - (int32_t)FAST_FINE_RADIUS - 1;
+    enum { FAST_FINE_COUNT = 2 * FAST_FINE_RADIUS + 3 };
+
+    if (first_fine < 1 || (uint32_t)(first_fine + FAST_FINE_COUNT) + FAST_FINE_WINDOW > FAST_FILTERED_LENGTH) {
+        *hz = (float)PITCH_SAMPLE_RATE_HZ / (coarse_period * (float)DECIMATION);
+        if (dip_out) *dip_out = best_norm;
+        return true;
+    }
+
+    const uint32_t fine_base = FAST_FILTERED_LENGTH - FAST_FINE_WINDOW;
+    float fine_diff[FAST_FINE_COUNT];
+    uint32_t lowest = 0U;
+    for (uint32_t i = 0; i < FAST_FINE_COUNT; i++) {
+        uint32_t lag = (uint32_t)(first_fine + (int32_t)i);
+        fine_diff[i] = difference_at_lag(&analysis_samples[fine_base - lag], FAST_FINE_WINDOW, lag);
+        if (fine_diff[i] < fine_diff[lowest]) { lowest = i; }
+    }
+
+    float period;
+    if (lowest == 0U || lowest == FAST_FINE_COUNT - 1U) {
+        period = coarse_period * (float)DECIMATION;
+    } else {
+        period = (float)(first_fine + (int32_t)lowest)
+               + parabola_minimum_offset(fine_diff[lowest - 1U], fine_diff[lowest], fine_diff[lowest + 1U]);
+    }
+
+    *hz = (float)PITCH_SAMPLE_RATE_HZ / period;
+    if (dip_out) *dip_out = best_norm;
     return true;
 }

@@ -17,47 +17,98 @@
 #include "gfx.h"
 #include "../pedalboard/pedalboard.h"
 
-// === Colours (same names as the prototype's COLOR) ===
-#define COLOR_BACKGROUND    0x0b0d10
-#define COLOR_PANEL         0x12171c
-#define COLOR_PANEL_EDGE    0x1e252c
-#define COLOR_BOARD         0x0f1317
-#define COLOR_RAIL          0x151a20
-#define COLOR_RAIL_EDGE     0x1d242b
-#define COLOR_SHADOW        0x040506
-#define COLOR_CABLE         0x3a424a
-#define COLOR_CABLE_CORE    0x4b545d
-#define COLOR_PLUG          0x8c959e
-#define COLOR_PLUG_BOOT     0x262c32
-#define COLOR_SOCKET_RING   0x59626b
-#define COLOR_SOCKET_HOLE   0x050607
-#define COLOR_JACK_BOX      0x1a1f25
-#define COLOR_JACK_BOX_EDGE 0x272e36
-#define COLOR_CREAM         0xefe6d2
-#define COLOR_LABEL         0xb9ae97
-#define COLOR_MUTED         0x77818c
-#define COLOR_DIM           0x3a424b
-#define COLOR_HAIRLINE      0x1a2027
-#define COLOR_AMBER         0xffb23e
-#define COLOR_AMBER_DIM     0xa8701f
-#define COLOR_LED_ON        0xff3b30
-#define COLOR_LED_GLOW      0x6e1a14
-#define COLOR_LED_OFF       0x3a1613
-#define COLOR_LED_BEZEL     0x16191c
-#define COLOR_GREEN         0x8fd16a
-#define COLOR_ENGAGED       0x6fcf7f
-#define COLOR_BYPASS_RED    0xd8322a
-#define COLOR_SEGMENT_OFF   0x20262d
-#define COLOR_MINI_KNOB     0x141719
-#define COLOR_FOOTSWITCH    0xb4bbc2
-#define COLOR_FOOTSWITCH_HI 0xdfe3e6
-#define COLOR_TICK          0x39414a
-#define COLOR_TICK_END      0x5a636c
-#define COLOR_DIAL_RIM      0x2b323a
-#define COLOR_DIAL_SKIRT    0x171b20
-#define COLOR_DIAL_CAP      0x23292f
-#define COLOR_TOAST_BG      0x2a2110
-#define COLOR_WHITE         0xffffff
+// === Colours (same names as the prototype's COLOR, switched by LIGHT MODE) ===
+typedef struct {
+    rgb_t background;
+    rgb_t panel;
+    rgb_t panel_edge;
+    rgb_t board;
+    rgb_t rail;
+    rgb_t rail_edge;
+    rgb_t shadow;
+    rgb_t cable;
+    rgb_t cable_core;
+    rgb_t plug;
+    rgb_t plug_boot;
+    rgb_t socket_ring;
+    rgb_t socket_hole;
+    rgb_t jack_box;
+    rgb_t jack_box_edge;
+    rgb_t cream;
+    rgb_t label;
+    rgb_t muted;
+    rgb_t dim;
+    rgb_t hairline;
+    rgb_t amber;
+    rgb_t amber_dim;
+    rgb_t led_on;
+    rgb_t led_glow;
+    rgb_t led_off;
+    rgb_t led_bezel;
+    rgb_t green;
+    rgb_t engaged;
+    rgb_t engaged_bg;
+    rgb_t bypass_red;
+    rgb_t warning_bg;
+    rgb_t warning_text;
+    rgb_t segment_off;
+    rgb_t tuner_center_off;
+    rgb_t tick;
+    rgb_t tick_end;
+    rgb_t dial_rim;
+    rgb_t dial_skirt;
+    rgb_t dial_cap;
+    rgb_t toast_bg;
+} kit_palette_t;
+
+extern const kit_palette_t *kit_colors;
+bool kit_update_theme(void);   // switches dark/light palette from pb.settings; returns true if changed
+
+#define COLOR_BACKGROUND        (kit_colors->background)
+#define COLOR_PANEL             (kit_colors->panel)
+#define COLOR_PANEL_EDGE        (kit_colors->panel_edge)
+#define COLOR_BOARD             (kit_colors->board)
+#define COLOR_RAIL              (kit_colors->rail)
+#define COLOR_RAIL_EDGE         (kit_colors->rail_edge)
+#define COLOR_SHADOW            (kit_colors->shadow)
+#define COLOR_CABLE             (kit_colors->cable)
+#define COLOR_CABLE_CORE        (kit_colors->cable_core)
+#define COLOR_PLUG              (kit_colors->plug)
+#define COLOR_PLUG_BOOT         (kit_colors->plug_boot)
+#define COLOR_SOCKET_RING       (kit_colors->socket_ring)
+#define COLOR_SOCKET_HOLE       (kit_colors->socket_hole)
+#define COLOR_JACK_BOX          (kit_colors->jack_box)
+#define COLOR_JACK_BOX_EDGE     (kit_colors->jack_box_edge)
+#define COLOR_CREAM             (kit_colors->cream)
+#define COLOR_LABEL             (kit_colors->label)
+#define COLOR_MUTED             (kit_colors->muted)
+#define COLOR_DIM               (kit_colors->dim)
+#define COLOR_HAIRLINE          (kit_colors->hairline)
+#define COLOR_AMBER             (kit_colors->amber)
+#define COLOR_AMBER_DIM         (kit_colors->amber_dim)
+#define COLOR_LED_ON            (kit_colors->led_on)
+#define COLOR_LED_GLOW          (kit_colors->led_glow)
+#define COLOR_LED_OFF           (kit_colors->led_off)
+#define COLOR_LED_BEZEL         (kit_colors->led_bezel)
+#define COLOR_GREEN             (kit_colors->green)
+#define COLOR_ENGAGED           (kit_colors->engaged)
+#define COLOR_ENGAGED_BG        (kit_colors->engaged_bg)
+#define COLOR_BYPASS_RED        (kit_colors->bypass_red)
+#define COLOR_WARNING_BG        (kit_colors->warning_bg)
+#define COLOR_WARNING_TEXT      (kit_colors->warning_text)
+#define COLOR_SEGMENT_OFF       (kit_colors->segment_off)
+#define COLOR_TUNER_CENTER_OFF  (kit_colors->tuner_center_off)
+#define COLOR_MINI_KNOB         0x141719
+#define COLOR_MINI_KNOB_POINTER 0xefe6d2
+#define COLOR_FOOTSWITCH        0xb4bbc2
+#define COLOR_FOOTSWITCH_HI     0xdfe3e6
+#define COLOR_TICK              (kit_colors->tick)
+#define COLOR_TICK_END          (kit_colors->tick_end)
+#define COLOR_DIAL_RIM          (kit_colors->dial_rim)
+#define COLOR_DIAL_SKIRT        (kit_colors->dial_skirt)
+#define COLOR_DIAL_CAP          (kit_colors->dial_cap)
+#define COLOR_TOAST_BG          (kit_colors->toast_bg)
+#define COLOR_WHITE             0xffffff
 
 // Centres of the four encoders' columns.
 extern const float KNOB_X[4];
@@ -81,6 +132,7 @@ void kit_draw_header(const char *const *crumbs, int count);
 // "02 CRUNCH" with an amber dot when edited, at x (align left or right), y = 17.
 void kit_draw_preset_tag(float x, text_align_t align);
 void kit_draw_toast(void);
+void kit_draw_confetti(void);
 
 // What an encoder does on this screen. NULL turn/press = not shown.
 typedef struct {

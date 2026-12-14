@@ -27,7 +27,7 @@ void spi_wait_until_sent(void);
 
 // Puts a word in the transmit FIFO as soon as there is room; doesn't wait for
 // it to go out. Inline: it runs once per pixel.
-static inline void spi_queue_word(uint16_t word)
+static inline __attribute__((always_inline)) void spi_queue_word(uint16_t word)
 {
     while (CYBSP_DISPLAY_SPI_HW->TRBSR & USIC_CH_TRBSR_TFULL_Msk) { }
     CYBSP_DISPLAY_SPI_HW->IN[XMC_SPI_CH_MODE_STANDARD] = word;

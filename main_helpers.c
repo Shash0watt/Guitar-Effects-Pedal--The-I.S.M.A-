@@ -11,7 +11,7 @@
 #define BOOT_BEEP_MS            1000U
 #define LOOP_FLASH_SECONDS      0.2f      // LED1 at the start of every pass of the loop
 #define STATUS_TICK_MS          50U       // LED / meter update period
-#define LED_STRIP_BRIGHTNESS    40U       // 0..255; kept <= 50 to stay safe on USB 5 V
+#define LED_STRIP_BRIGHTNESS    15U       // 0..255; kept low to avoid USB 5 V sag and PWM audio noise
 #define SIGNAL_THRESHOLD        (AUDIO_FULL_SCALE / 32)  // -30 dBFS (64 counts on the 12-bit DAC)
 // Input mean further than this from 0 means the bias is wrong. On the on-chip
 // path that's 2048 +/- 341 counts (1.65 V +/- 0.27 V). The PCM1808 removes DC
@@ -96,16 +96,26 @@ void start_boot_beep(void)
 // the sample counter wraps around.
 void wait_for_next_millisecond(void)
 {
-    while ((int32_t)(audio_sample_count() - next_wake_sample) < 0) { }
+    uint32_t now = audio_sample_count();
+    while ((int32_t)(now - next_wake_sample) < 0) { now = audio_sample_count(); }
     next_wake_sample += SAMPLES_PER_MILLISECOND;
+    // Re-sync after slow steps (full-screen redraw, SD read) so the main loop
+    // doesn't spin dozens of back-to-back catch-up iterations and trigger extra redraws.
+    if ((int32_t)(now - next_wake_sample) >= 0) {
+        next_wake_sample = now + SAMPLES_PER_MILLISECOND;
+    }
 }
 
 // --- the looper's buttons ---
-// Two footswitches and two knobs, on the Looper screen only: anywhere else the
-// footswitches turn pedals on and off (api/ui/ui.c), and their presses are left
-// for that.
-#define RECORD_KNOB     0
-#define PLAY_KNOB       1
+// All four footswitches belong to the looper while the Looper screen is open:
+//   FS1 (P0.15) previous loop   FS2 (P0.14) record / stop / layer
+//   FS3 (P0.13) play / stop     FS4 (P0.12) next loop
+// Anywhere else the footswitches turn pedals on and off (api/ui/ui.c).
+// Knobs on the Looper screen are menu/housekeeping only (api/ui/screens/looper.c).
+static bool prev_footswitch_was_pressed(void)
+{
+    return ui_looper_screen_is_open() && button_was_pressed(LOOPER_PREV_BUTTON);
+}
 
 static bool record_footswitch_was_pressed(void)
 {
@@ -117,14 +127,9 @@ static bool play_footswitch_was_pressed(void)
     return ui_looper_screen_is_open() && button_was_pressed(LOOPER_PLAY_BUTTON);
 }
 
-static bool record_was_pressed(void)
+static bool next_footswitch_was_pressed(void)
 {
-    return record_footswitch_was_pressed() || (ui_looper_screen_is_open() && encoder_was_pressed(RECORD_KNOB));
-}
-
-static bool play_was_pressed(void)
-{
-    return play_footswitch_was_pressed() || (ui_looper_screen_is_open() && encoder_was_pressed(PLAY_KNOB));
+    return ui_looper_screen_is_open() && button_was_pressed(LOOPER_NEXT_BUTTON);
 }
 
 // The presses that have to happen on time: ending a recording, which sets the
@@ -135,12 +140,12 @@ static void handle_urgent_buttons(void)
     switch (looper_get_state())
     {
         case LOOPER_RECORDING:
-            if (record_was_pressed()) { looper_finish_recording(); }
-            if (play_was_pressed())   { looper_finish_and_play(); }
+            if (record_footswitch_was_pressed()) { looper_finish_and_play(); }
+            if (play_footswitch_was_pressed())   { looper_finish_and_play(); }
             break;
         case LOOPER_PLAYING:
         case LOOPER_OVERDUBBING:
-            if (record_was_pressed()) { looper_toggle_overdub(); }
+            if (record_footswitch_was_pressed()) { looper_toggle_overdub(); }
             break;
         default:
             break;
@@ -156,11 +161,12 @@ void PendSV_Handler(void)
     handle_urgent_buttons();
 }
 
-// The knobs' presses that aren't urgent reach the looper through its screen.
 void handle_buttons(void)
 {
+    if (prev_footswitch_was_pressed())   { looper_prev_slot(); }
     if (record_footswitch_was_pressed()) { looper_record_or_layer(); }
     if (play_footswitch_was_pressed())   { looper_toggle_play(); }
+    if (next_footswitch_was_pressed())   { looper_next_slot(); }
 }
 
 bool status_tick_is_due(void)
@@ -212,22 +218,35 @@ static bool loop_has_just_started(void)
     return looper_get_position() * looper_get_length_seconds() < LOOP_FLASH_SECONDS;
 }
 
-// LED1 belongs to the looper while it is doing something.
+// LED1 belongs to the looper while any track is active.
 static bool led1_is_on(void)
 {
-    switch (looper_get_state())
+    bool any_loading = false;
+    bool any_playing = false;
+    for (int slot = 0; slot < (int)LOOPER_SLOT_COUNT; slot++)
     {
-        case LOOPER_RECORDING:
-        case LOOPER_OVERDUBBING:  return true;
-        case LOOPER_LOADING:      return blink_is_on(1);  // 10 Hz
-        case LOOPER_PLAYING:      return loop_has_just_started();
-        default:                  return test_mode_led_is_on();
+        switch (looper_get_slot_state(slot))
+        {
+            case LOOPER_RECORDING:
+            case LOOPER_OVERDUBBING: return true;
+            case LOOPER_LOADING:     any_loading = true; break;
+            case LOOPER_PLAYING:     any_playing = true; break;
+            default:                 break;
+        }
     }
+    if (any_loading) { return blink_is_on(1); }     // 10 Hz
+    if (any_playing)
+    {
+        return (looper_get_state() == LOOPER_PLAYING) ? loop_has_just_started() : blink_is_on(4);
+    }
+    return test_mode_led_is_on();
 }
 
 void update_led_strip(void)
 {
+#if LED_STRIP_ENABLED
     leds_update_for_pedalboard((pin_t){ LED_DATA_PIN }, LED_STRIP_BRIGHTNESS);
+#endif
 }
 
 void update_status_leds(void)

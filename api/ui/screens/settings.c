@@ -36,13 +36,13 @@
 
 // One line per setting, short enough to fit the 448 px help line.
 static const char *const SETTING_HELP[SETTING_COUNT] = {
-    [SETTING_BRIGHTNESS]   = "Screen backlight. Lower it on dark stages, raise it in daylight.",
     [SETTING_FOOTSWITCH]   = "Footswitch 1. STOMP: toggles pedal 1. PRESET: steps to the next preset.",
     [SETTING_BYPASS]       = "TRUE: a relay joins in and out. BUFFERED: keeps treble on long cables.",
     [SETTING_INPUT_TRIM]   = "Matches your pickups: up for single coils, down for hot humbuckers.",
-    [SETTING_OUTPUT_LEVEL] = "Master level to the amp, after every pedal. 0 dB is unity.",
+    [SETTING_OUTPUT_LEVEL] = "Master level to the amp. 0 dB is unity; turn all the way down to mute.",
     [SETTING_TUNER_MUTE]   = "ON: the output is silent while the tuner is open. OFF: you hear it.",
     [SETTING_SCREEN_SAVER] = "Dims the screen after this long without touching a knob or switch.",
+    [SETTING_LIGHT_MODE]   = "Bright background theme. Easier to read in daylight or bright rooms.",
 };
 
 static int clamp_int(int value, int low, int high) {
@@ -111,9 +111,9 @@ static void draw_row(int index, bool selected) {
     const setting_info_t *item = &SETTINGS[index];
     const float value = pb.settings[index];
     const float center_y = row_center(index);
-    // The value lights amber while knob 2 or knob 4 is being turned, so you see what moves.
+    // The value lights amber while knob 2 or knob 5 is being turned, so you see what moves.
     const bool value_turning = kit_recently_turned(1, VALUE_TURN_HIGHLIGHT_MS) ||
-                               kit_recently_turned(3, VALUE_TURN_HIGHLIGHT_MS);
+                               kit_recently_turned(4, VALUE_TURN_HIGHLIGHT_MS);
     const rgb_t value_color = selected && value_turning ? COLOR_AMBER : COLOR_CREAM;
 
     if (selected) draw_selection_marker(center_y);
@@ -143,8 +143,9 @@ void screen_settings_draw(void) {
     static const char *const crumbs[] = { "MENU", "SETTINGS" };
     static const soft_key_t select_key = { .turn = "SELECT" };
     static const soft_key_t value_key = { .turn = "VALUE" };
-    static const soft_key_t back_key = { .turn = "VALUE", .press = "BACK" };
-    static const soft_key_t *const soft_keys[4] = { &select_key, &value_key, NULL, &back_key };
+    static const soft_key_t system_key = { .press = "SYSTEM" };
+    static const soft_key_t back_key = { .press = "BACK" };
+    static const soft_key_t *const soft_keys[4] = { &select_key, &value_key, &system_key, &back_key };
     const int cursor = clamp_int(pb.cursor.settings, 0, SETTING_COUNT - 1);
 
     kit_draw_header(crumbs, 2);
@@ -156,8 +157,10 @@ void screen_settings_draw(void) {
 void screen_settings_input(const pb_event_t *event) {
     if (event->type == PB_EVENT_TURN && event->knob == 0) {
         pb.cursor.settings = clamp_int(pb.cursor.settings + event->dir, 0, SETTING_COUNT - 1);
-    } else if (event->type == PB_EVENT_TURN && (event->knob == 1 || event->knob == 3)) {
+    } else if (event->type == PB_EVENT_TURN && (event->knob == 1 || event->knob == 4)) {
         pb_change_setting(pb.cursor.settings, event->dir);
+    } else if (event->type == PB_EVENT_PRESS && event->knob == 2) {
+        pb_go(SCREEN_SYSTEM);
     } else if (event->type == PB_EVENT_PRESS && event->knob == 3) {
         pb_go(SCREEN_MENU);
     }

@@ -18,7 +18,7 @@
 #define FX_TWO_PI 6.28318530717959f
 
 /* Keeps value between minimum and maximum. */
-static inline float fx_clamp(float value, float minimum, float maximum)
+static inline __attribute__((always_inline)) float fx_clamp(float value, float minimum, float maximum)
 {
     if (value < minimum) return minimum;
     if (value > maximum) return maximum;
@@ -53,7 +53,7 @@ static inline float fx_knob_to_gain(float knob, float minimum_db, float maximum_
  * Small signals pass nearly unchanged; big ones bend over smoothly toward
  * +-1 but never reach it, so the output can never clip the DAC.
  *   0.1 -> 0.09     1 -> 0.5     10 -> 0.91     100 -> 0.99 */
-static inline float fx_soft_clip(float sample)
+static inline __attribute__((always_inline)) float fx_soft_clip(float sample)
 {
     return sample / (1.0f + fabsf(sample));
 }
@@ -86,7 +86,7 @@ static inline void fx_smoothed_init(fx_smoothed_t *smoothed, float sample_rate,
 }
 
 /* Moves current one sample's worth toward target and returns it. */
-static inline float fx_smoothed_next(fx_smoothed_t *smoothed)
+static inline __attribute__((always_inline)) float fx_smoothed_next(fx_smoothed_t *smoothed)
 {
     smoothed->current += smoothed->coefficient * (smoothed->target - smoothed->current);
     return smoothed->current;
@@ -116,7 +116,7 @@ static inline float fx_knob_to_hz(float knob, float minimum_hz, float maximum_hz
 }
 
 /* An LFO's phase, 0..1, one cycle per wrap. step = rate_hz / sample_rate. */
-static inline float fx_phase_advance(float *phase, float step)
+static inline __attribute__((always_inline)) float fx_phase_advance(float *phase, float step)
 {
     float value = *phase + step;
     if (value >= 1.0f) value -= 1.0f;
@@ -126,7 +126,7 @@ static inline float fx_phase_advance(float *phase, float step)
 
 /* sin(2 pi phase) without sinf, to within 0.1%: a parabola, then a
  * correction. Fast enough for every sample. */
-static inline float fx_fast_sine(float phase)
+static inline __attribute__((always_inline)) float fx_fast_sine(float phase)
 {
     float x = 2.0f * phase - 1.0f;                 /* -1..1 */
     float y = 4.0f * x * (1.0f - fabsf(x));        /* ~sin(pi x) */
@@ -135,7 +135,7 @@ static inline float fx_fast_sine(float phase)
 }
 
 /* -1 at phase 0, +1 at phase 0.5, straight lines between. */
-static inline float fx_triangle(float phase)
+static inline __attribute__((always_inline)) float fx_triangle(float phase)
 {
     return 1.0f - 4.0f * fabsf(phase - 0.5f);
 }

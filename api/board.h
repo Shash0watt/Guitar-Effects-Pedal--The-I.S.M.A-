@@ -22,6 +22,12 @@ extern "C" {
 // Both circuits can stay wired; only the selected one runs.
 #define AUDIO_USE_I2S 1
 
+// Which PCM1808 input channel(s) carry the guitar when AUDIO_USE_I2S is 1:
+//   0  left only   (avoids mixing in a floating right channel)
+//   1  right only  (avoids mixing in a floating left channel)
+//   2  average left + right
+#define AUDIO_I2S_INPUT_MODE 0
+
 // On-chip audio. These two are fixed by the chip: P14.0 is the ADC input used
 // (group 0, channel 0) and P14.8 is the output of DAC0.
 #define AUDIO_INPUT_PIN         P14_0   // biased to 1.65 V
@@ -83,7 +89,8 @@ extern "C" {
 #define TEST_MODE_LED_PIN       P5_9    // LED1
 #define SIGNAL_LED_PIN          P5_8    // LED2: input health / signal present
 
-// WS2812B LED strip: header X2 (P6.6).
+// WS2812B LED strip: header X2 (P6.6). Set LED_STRIP_ENABLED to 1 to drive it.
+#define LED_STRIP_ENABLED       1
 #define LED_DATA_PIN            P6_6
 #define LED_STRIP_COUNT         16U
 
@@ -135,15 +142,18 @@ void init_buttons(void);                 // call once, after init_board() and be
 void poll_buttons(void);
 bool button_was_pressed(int index);      // true once per press (a footswitch: per flip). Kept until it is asked for
 #define FOOTSWITCH_COUNT 4               // footswitch 1 is BUTTON_0, 2 is BUTTON_1...
-#define LOOPER_RECORD_BUTTON BUTTON_1    // on the Looper screen: footswitch 2, P0.14
-#define LOOPER_PLAY_BUTTON   BUTTON_2    // and footswitch 3, P0.13
+#define LOOPER_PREV_BUTTON   BUTTON_0    // on the Looper screen: footswitch 1, P0.15 (previous loop)
+#define LOOPER_RECORD_BUTTON BUTTON_1    // footswitch 2, P0.14 (start / stop recording, or layer)
+#define LOOPER_PLAY_BUTTON   BUTTON_2    // footswitch 3, P0.13 (turn loop on / off)
+#define LOOPER_NEXT_BUTTON   BUTTON_3    // footswitch 4, P0.12 (next loop)
 
 
 // === Expression pedal (api/expression_pedal) ===
-// A foot pedal that works like a knob. For now it is the volume, after the
-// effects and before the looper (api/pedal).
+// A foot pedal that works like a knob. Controls volume post-effects / pre-looper
+// by default, and automatically drives WAH / WHAMMY whenever either is active.
 
 void poll_expression_pedal(void);           // part of poll_inputs()
+void print_expression_pedal_status(void);   // call from the main loop
 bool expression_pedal_is_connected(void);
 float expression_pedal_position(void);      // 0 = foot off (up) .. 1 = fully pressed
 // The volume for the position, 1 (heel) .. 0 (toe), even in loudness along the
@@ -205,6 +215,7 @@ int32_t audio_in_mean(void);    // average input; ~0 when the input bias is righ
 
 void init_pedal(void);              // call once, after init_audio() and init_ui()
 void pedal_apply_board(void);       // call when pb_audio_dirty is set
+void pedal_poll_synth(uint32_t now_ms);  // feeds YIN pitch to pitch-tracked synth pedals
 
 
 // === Screen (api/ui, drawn by api/display) ===
@@ -297,8 +308,16 @@ void looper_toggle_play(void);   // while recording: ends it and plays
 // again. When the loop is stopped, plays it from the start and adds to it. May
 // also be called from the input interrupt while the loop is playing.
 void looper_toggle_overdub(void);
-void looper_clear(void);         // stop and forget the loop
-void looper_set_level(float level);          // loop volume, 0..1
+void looper_clear(void);         // stop and forget the current loop slot
+void looper_clear_all(void);     // stop and forget all loop slots
+void looper_select_slot(int slot);
+void looper_next_slot(void);
+void looper_prev_slot(void);
+int  looper_get_slot(void);                  // selected slot, 0..LOOPER_SLOT_COUNT - 1
+looper_state_t looper_get_slot_state(int slot);  // state of any slot (all 4 can play at once)
+bool looper_slot_has_loop(int slot);         // true when that slot holds a recorded loop
+bool looper_is_busy(void);                   // true when any slot is recording, layering, loading or stopping
+void looper_set_level(float level);          // master loop volume, 0..1
 
 float looper_get_length_seconds(void);       // 0 when there is no loop
 float looper_get_position(void);             // 0..1 through the recording or the loop
